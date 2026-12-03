@@ -19,6 +19,6 @@ app/  ──▶  adapters/  ──▶  core/
 Cross-cutting single modules: `settings.py` / `config/settings.ts` (the only env reader), `log.ts` /
 `logging.getLogger` (the only logger), `models.py` / `lib/models.ts` (the only place model IDs are named).
 
-**Enforced by:** `import-linter` (`[tool.importlinter]` in pyproject.toml) and dependency-cruiser
+**Enforced by:** `import-linter` (`.importlinter`) and dependency-cruiser
 (`.dependency-cruiser.cjs`). If a boundary feels wrong, change the contract in the same PR and say why. Don't route
 around it.

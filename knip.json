@@ -1,5 +1,13 @@
 {
   "$schema": "https://unpkg.com/knip@5/schema.json",
-  "entry": ["tools/lint/index.js"],
-  "project": ["web/src/**/*.ts", "tools/**/*.js"]
+  "entry": [
+    "tools/lint/index.js"
+  ],
+  "project": [
+    "web/src/**/*.ts",
+    "tools/**/*.js"
+  ],
+  "ignoreDependencies": [
+    "lintel"
+  ]
 }

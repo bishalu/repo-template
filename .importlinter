@@ -1,0 +1,10 @@
+[importlinter]
+root_package = repo_template
+
+[importlinter:contract:layers]
+name = Layers: app -> adapters -> core (see docs/architecture.md#layers)
+type = layers
+layers =
+    repo_template.app
+    repo_template.adapters
+    repo_template.core

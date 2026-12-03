@@ -16,16 +16,3 @@ packages = ["src/repo_template"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-
-[tool.importlinter]
-root_package = "repo_template"
-
-[[tool.importlinter.contracts]]
-name = "Layers: app -> adapters -> core (see docs/architecture.md#layers)"
-type = "layers"
-layers = ["repo_template.app", "repo_template.adapters", "repo_template.core"]
-
-[tool.lintel]
-settings-files = ["src/repo_template/settings.py"]
-registry-files = ["src/repo_template/models.py"]
-exclude = ["web/**"]
