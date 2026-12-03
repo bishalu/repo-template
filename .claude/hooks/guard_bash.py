@@ -24,8 +24,12 @@ WHY = {
     "hooks-dir": "writing to .git/hooks changes the installed hooks",
 }
 HEREDOC = re.compile(r"<-?\s*\\?(['\"]?)([^\s'\"<>;&|()]+)\1")
-OPS = {";", "&", "|", "(", ")", "\n"}
+OPS = {";", "&", "|", "(", ")"}
+SUBSTITUTION = "$()"
 ASSIGN = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
+WRAPPER_VALUE_OPTS = {"-u", "-n", "-I", "-s", "-k"}
+ASSIGNING_BUILTINS = {"export", "declare", "typeset", "readonly", "local"}
+PRE_COMMIT_NAMES = {"pre-commit", "pre_commit", "prek"}
 WRAPPERS = {"sudo", "command", "builtin", "exec", "nohup", "time", "nice", "xargs", "timeout", "stdbuf", "env"}
 SHELLS = {"sh", "bash", "zsh", "dash", "ksh"}
 COMMIT_VALUE_OPTS = {
@@ -110,13 +114,8 @@ class Lexer:
             elif c == "\\":
                 word = (word or "") + s[self.i : self.i + 1]
                 self.i += 1
-            elif c == "$" and s.startswith("(", self.i):
-                self.i += 1
-                self.subst()
-                word = (word or "") + "$()"
-            elif c == "`":
-                word = (word or "") + "$()"
-                self.backtick()
+            elif self.starts_substitution(c):
+                word = (word or "") + self.substitution(c)
             elif c == "<" and s.startswith("<", self.i) and not s.startswith("<<", self.i):
                 end_word()
                 m = HEREDOC.match(s, self.i)
@@ -152,19 +151,23 @@ class Lexer:
             if c == "\\":
                 out += s[self.i : self.i + 1]
                 self.i += 1
-            elif c == "$" and s.startswith("(", self.i):
-                self.i += 1
-                self.subst()
-                out += "$()"
-            elif c == "`":
-                self.backtick()
-                out += "$()"
+            elif self.starts_substitution(c):
+                out += self.substitution(c)
             else:
                 out += c
         raise ValueError("unterminated double quote")
 
-    def subst(self) -> None:
-        self.run(in_subst=True)
+    def starts_substitution(self, c: str) -> bool:
+        return c == "`" or (c == "$" and self.s.startswith("(", self.i))
+
+    def substitution(self, c: str) -> str:
+        """Lexes the commands inside `$(...)` or backticks into segments; the word keeps a placeholder."""
+        if c == "`":
+            self.backtick()
+        else:
+            self.i += 1
+            self.run(in_subst=True)
+        return SUBSTITUTION
 
     def backtick(self) -> None:
         end = self.s.find("`", self.i)
@@ -197,6 +200,27 @@ def check_assignment(token: str) -> str | None:
     return None
 
 
+def is_hook_config_write(rest: list[str]) -> bool:
+    """`git config ...` arguments that set or remove a value, as opposed to reading one."""
+    names = [a for a in rest if not a.startswith("-")]
+    flags = set(rest)
+    is_read = bool(CONFIG_READS & flags) or names[:1] in (["get"], ["list"])
+    is_bare_lookup = len(names) == 1 and not CONFIG_WRITES & flags
+    return not is_read and not is_bare_lookup
+
+
+def scan_short_flags(cluster: str) -> tuple[bool, bool]:
+    """A `git commit` short-flag cluster such as -anm: (it sets -n, its last flag takes the next word as a value)."""
+    for j, flag in enumerate(cluster[1:]):
+        if flag == "n":
+            return True, False
+        if flag in "mFCct":
+            return False, j == len(cluster) - 2
+        if flag in "uS":
+            return False, False
+    return False, False
+
+
 def check_git(args: list[str]) -> str | None:
     i = 0
     while i < len(args) and args[i].startswith("-"):
@@ -204,11 +228,8 @@ def check_git(args: list[str]) -> str | None:
     if "hookspath" in " ".join(args[:i]).lower():
         return "hookspath"
     sub, rest = (args[i], args[i + 1 :]) if i < len(args) else ("", [])
-    if sub == "config" and any("hook" in a.lower() for a in rest):
-        words = [a for a in rest if not a.startswith("-")]
-        reading = CONFIG_READS & set(rest) or words[:1] in (["get"], ["list"])
-        if not reading and not (len(words) == 1 and not CONFIG_WRITES & set(rest)):
-            return "git-config-hook"
+    if sub == "config" and any("hook" in a.lower() for a in rest) and is_hook_config_write(rest):
+        return "git-config-hook"
     skip_next = False
     for a in rest:
         if skip_next:
@@ -223,14 +244,9 @@ def check_git(args: list[str]) -> str | None:
         if a in COMMIT_VALUE_OPTS:
             skip_next = True
         elif re.fullmatch(r"-[A-Za-z]+", a):
-            for j, flag in enumerate(a[1:]):
-                if flag == "n":
-                    return "commit-n"
-                if flag in "mFCct":
-                    skip_next = j == len(a) - 2
-                    break
-                if flag in "uS":
-                    break
+            sets_n, skip_next = scan_short_flags(a)
+            if sets_n:
+                return "commit-n"
     return None
 
 
@@ -245,13 +261,13 @@ def check_segment(seg: list[str]) -> str | None:
         elif os.path.basename(word) in WRAPPERS:
             wrapped = True
         elif wrapped and (word.startswith("-") or word[:1].isdigit()):
-            if word in {"-u", "-n", "-I", "-s", "-k"}:
+            if word in WRAPPER_VALUE_OPTS:
                 i += 1
         else:
             break
         i += 1
     cmd, args = (os.path.basename(seg[i]), seg[i + 1 :]) if i < len(seg) else ("", [])
-    if cmd in {"export", "declare", "typeset", "readonly", "local"}:
+    if cmd in ASSIGNING_BUILTINS:
         return next((f for f in map(check_assignment, filter(ASSIGN.match, args)) if f), None)
     if cmd in SHELLS:
         flag = next((n for n, a in enumerate(args) if re.fullmatch(r"-[a-z]*c[a-z]*", a)), None)
@@ -263,7 +279,7 @@ def check_segment(seg: list[str]) -> str | None:
         if found:
             return found
     words = [os.path.basename(w) for w in seg[i:]]
-    if {"pre-commit", "pre_commit", "prek"} & set(words) and "uninstall" in words:
+    if PRE_COMMIT_NAMES & set(words) and "uninstall" in words:
         return "uninstall"
     for n, w in enumerate(seg):
         if ".git/hooks" in w and (cmd in HOOK_WRITERS or (n > 0 and seg[n - 1] == ">")):

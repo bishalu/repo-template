@@ -20,7 +20,7 @@ done
 if [ "${1:-}" = "--pre-push" ]; then
   step "pushed commits: baselines, suppressions, lint config"
   python3 -I "$L/baseline_guard.py" --pre-push
-  if [ "${PRE_COMMIT_TO_REF:-HEAD}" != "$(git rev-parse HEAD)" ] && [ "${PRE_COMMIT_TO_REF:-HEAD}" != HEAD ]; then
+  if [ "$(git rev-parse "${PRE_COMMIT_TO_REF:-HEAD}")" != "$(git rev-parse HEAD)" ]; then
     echo "Pushing a ref other than HEAD: the commits were re-checked above; run ./scripts/check on that branch."
     exit 0
   fi
