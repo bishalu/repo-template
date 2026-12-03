@@ -13,6 +13,7 @@
       "Edit(.pre-commit-config.yaml)",
       "Edit(eslint-suppressions.json)",
       "Edit(.gitmodules)",
+      "Edit(.lint-config/**)",
       "Edit(scripts/check)",
       "Edit(.claude/settings*.json)",
       "Edit(.claude/hooks/**)",

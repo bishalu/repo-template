@@ -10,7 +10,8 @@ spend. Recurring corrections become checks through [`/correct`](.claude/skills/c
 2. `git submodule update --init` (lintel, pinned in `.lint-config/`)
 3. `npm install`, `uv sync` and `uvx pre-commit install` (commit and push hooks)
 4. Rename `repo_template` / `repo-template`, then delete the stack you don't use:
-   - **TS only:** delete `pyproject.toml`, `ruff.toml`, `pyrightconfig.json`, `src/`, `tests/`, `.pre-commit-config.yaml`.
+   - **TS only:** delete `pyproject.toml`, `uv.lock`, `ruff.toml`, `pyrightconfig.json`, `.importlinter`, `src/`, `tests/`,
+     and skip `uv sync`. Keep `.pre-commit-config.yaml`, which installs the hooks, and `uv` and `python3`, which run them.
    - **Python only:** delete `package.json`, `eslint.config.js`, `tsconfig.json`, `knip.json`, `.dependency-cruiser.cjs`,
      `web/`, `tools/`.
    - **Other stacks:** swap `lintel/node` in `eslint.config.js` for `lintel/react`, `lintel/next` or `lintel/astro`.
