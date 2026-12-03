@@ -8,10 +8,12 @@
 
 ## Hooks
 `uvx pre-commit install` installs two hooks from `.pre-commit-config.yaml`. The commit hook runs `./scripts/check` on
-what you are committing; the push hook runs `./scripts/check --pre-push`, which also re-checks every pushed commit, so
-a commit made with `--no-verify` is still caught. `./scripts/check` fails when the hooks are not installed. Claude Code
-agents get `.claude/settings.json` on top: a hook that refuses commands which skip the gate, and deny rules on lint
-config.
+what you are committing; the push hook runs `./scripts/check --pre-push`, which also re-checks each pushed commit that
+no remote has yet, so a commit made with `--no-verify` is still caught. pre-commit hands the push hook one ref, so push
+one branch at a time. `./scripts/check` fails when the hooks are not installed. Claude Code agents get
+`.claude/settings.json` on top: a hook that refuses commands which skip the gate, and deny rules on lint config, the
+gate and `.git/hooks`. `tools/lint` may only switch on `repo/` rules; lintel's rules and ignores are set in
+`eslint.config.js`.
 
 ## Baselines and exceptions
 This template ships `eslint-suppressions.json` empty and no suppression comments, and it stays that way: new code is

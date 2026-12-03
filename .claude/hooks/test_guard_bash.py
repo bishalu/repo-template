@@ -13,6 +13,12 @@ from typing import NamedTuple
 HOOK = Path(__file__).with_name("guard_bash.py")
 
 DENY = {
+    "inside if/then": "if true; then git commit --no-verify -m x; fi",
+    "inside a for loop": "for b in a; do git push --no-verify; done",
+    "inside a while loop": "while false; do git commit -n -m x; done",
+    "inside a brace group": "{ git commit -n -m x; }",
+    "after !": "! git commit -n -m x",
+    "after else": "if false; then true; else git push --no-verify; fi",
     "--no-verify on commit": 'git commit --no-verify -m "wip"',
     "--no-verify on push": "git push --no-verify origin main",
     "--no-verify abbreviated": "git commit --no-veri -m wip",
@@ -52,6 +58,8 @@ DENY = {
 }
 
 ALLOW = {
+    "commit inside if/then": "if true; then git commit -m x; fi",
+    "push inside a loop": "for r in origin backup; do git push $r main; done",
     "plain commit": 'git commit -m "Add guard"',
     "commit -am": 'git commit -am "fix"',
     "commit -mn is a message": "git commit -mn",

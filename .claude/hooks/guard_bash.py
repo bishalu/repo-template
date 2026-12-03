@@ -30,6 +30,7 @@ ASSIGN = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
 WRAPPER_VALUE_OPTS = {"-u", "-n", "-I", "-s", "-k"}
 ASSIGNING_BUILTINS = {"export", "declare", "typeset", "readonly", "local"}
 PRE_COMMIT_NAMES = {"pre-commit", "pre_commit", "prek"}
+RESERVED_WORDS = {"if", "then", "elif", "else", "while", "until", "do", "{", "!"}
 WRAPPERS = {"sudo", "command", "builtin", "exec", "nohup", "time", "nice", "xargs", "timeout", "stdbuf", "env"}
 SHELLS = {"sh", "bash", "zsh", "dash", "ksh"}
 COMMIT_VALUE_OPTS = {
@@ -258,6 +259,8 @@ def check_segment(seg: list[str]) -> str | None:
             found = check_assignment(word)
             if found:
                 return found
+        elif word in RESERVED_WORDS:
+            pass
         elif os.path.basename(word) in WRAPPERS:
             wrapped = True
         elif wrapped and (word.startswith("-") or word[:1].isdigit()):

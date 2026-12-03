@@ -11,7 +11,7 @@ L=.lint-config/python
 [ -f "$L/baseline_guard.py" ] || fail "lintel is missing. Run: git submodule update --init" "upgrading-lintel"
 
 step "git hooks installed"
-[ -z "$(git config core.hooksPath || true)" ] || fail "core.hooksPath is set, so the hooks below never run. Run: git config --unset core.hooksPath" "hooks"
+[ -z "$(git config core.hooksPath || true)" ] || fail "core.hooksPath is set, so the hooks below never run. Ask the owner to run: git config --unset core.hooksPath" "hooks"
 for hook in pre-commit pre-push; do
   grep -qs "pre-commit" "$(git rev-parse --git-path "hooks/$hook")" \
     || fail "The $hook hook is not installed, so nothing stops a bad commit or push. Run: uvx pre-commit install" "hooks"

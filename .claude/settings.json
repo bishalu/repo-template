@@ -16,7 +16,9 @@
       "Edit(scripts/check)",
       "Edit(.claude/settings*.json)",
       "Edit(.claude/hooks/**)",
-      "Edit(.claude/skills/**)"
+      "Edit(.claude/skills/**)",
+      "Edit(.git/hooks/**)",
+      "Edit(.git/config)"
     ]
   },
   "hooks": {

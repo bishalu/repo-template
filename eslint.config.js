@@ -2,6 +2,21 @@
 import node from 'lintel/node';
 import repoRules from './tools/lint/index.js';
 
+const REPO_KEYS = new Set(['name', 'files', 'plugins', 'rules']);
+const repoOnly = (config) => {
+  const outside = [
+    ...Object.keys(config).filter((key) => !REPO_KEYS.has(key)),
+    ...Object.keys(config.rules ?? {}).filter((id) => !id.startsWith('repo/')),
+  ];
+  if (outside.length > 0) {
+    throw new Error(
+      `tools/lint may only switch on repo/ rules, but sets ${outside.join(', ')}. Fix the code instead; a change to ` +
+        'shared rules or ignores belongs in eslint.config.js, with the owner. See docs/rules/README.md#lint-rules',
+    );
+  }
+  return config;
+};
+
 export default [
   { ignores: ['.lint-config/**', '.venv/**', 'src/**'] },
   ...node,
@@ -14,5 +29,5 @@ export default [
       'lintel/one-logger': ['error', { loggerFiles: ['web/src/lib/log.ts'] }],
     },
   },
-  ...repoRules,
+  ...repoRules.map(repoOnly),
 ];
