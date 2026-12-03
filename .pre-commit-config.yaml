@@ -1,0 +1,10 @@
+# Python-only repos (no package.json, so no Husky): `uvx pre-commit install`. Runs the same gate.
+repos:
+  - repo: local
+    hooks:
+      - id: check
+        name: scripts/check
+        entry: ./scripts/check
+        language: system
+        pass_filenames: false
+        always_run: true

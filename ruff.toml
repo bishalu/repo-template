@@ -1,0 +1,4 @@
+extend = ".lint-config/python/ruff-base.toml"
+target-version = "py312"
+src = ["src", "tests"]
+exclude = [".lint-config", "web", "node_modules"]

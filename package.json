@@ -1,0 +1,33 @@
+{
+  "name": "repo-template",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "check": "./scripts/check",
+    "lint": "eslint .",
+    "typecheck": "tsc --noEmit",
+    "boundaries": "depcruise web/src --config .dependency-cruiser.cjs",
+    "deadcode": "knip",
+    "test:web": "vitest run --dir web --passWithNoTests",
+    "start:web": "tsx web/src/app/main.ts",
+    "prepare": "husky"
+  },
+  "dependencies": {
+    "zod": "^4.1.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "dependency-cruiser": "^17.0.0",
+    "eslint": "^9.39.0",
+    "husky": "^9.1.0",
+    "knip": "^5.60.0",
+    "lintel": "git+https://github.com/bishalu/lintel.git#v0.1.0",
+    "tsx": "^4.20.0",
+    "typescript": "^5.9.0",
+    "typescript-eslint": "^8.46.0",
+    "vitest": "^3.2.0"
+  },
+  "engines": {
+    "node": ">=20.19"
+  }
+}

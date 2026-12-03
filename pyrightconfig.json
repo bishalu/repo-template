@@ -1,0 +1,6 @@
+{
+  "extends": ".lint-config/python/pyrightconfig.base.json",
+  "include": ["src", "tests"],
+  "venvPath": ".",
+  "venv": ".venv"
+}
