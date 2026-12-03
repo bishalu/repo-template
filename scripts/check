@@ -34,6 +34,8 @@ step "docs: links resolve, CLAUDE.md imports AGENTS.md, AGENTS.md is a map"
 python3 -I "$L/doc_check.py"
 step "shell scripts are all scanned"
 python3 -I "$L/shell_coverage.py"
+step "agent guard (refuses commands that skip the gate)"
+python3 -I .claude/hooks/test_guard_bash.py
 
 step "ast-grep (lintel Python and shell rules; baseline: inline ignore comments)"
 if [ -f package.json ]; then npm run -s lint:ast-grep

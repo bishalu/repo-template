@@ -2,18 +2,24 @@
 
 | Source | Where | Docs |
 |---|---|---|
-| lintel (shared, pinned tag) | `node_modules/lintel`, `.lint-config/` (submodule) | each error links its README |
+| lintel (shared, pinned) | `.lint-config/` (submodule; npm links it as `lintel`) | each error links its README |
 | repo-specific | `tools/lint/<rule>/` | `tools/lint/<rule>/README.md` |
-| boundaries | `.dependency-cruiser.cjs`, `[tool.importlinter]` | [architecture.md](../architecture.md#layers) |
+| boundaries | `.dependency-cruiser.cjs`, `.importlinter` | [architecture.md](../architecture.md#layers) |
 
-## Baselines (existing violations, only shrink)
-This template ships `eslint-suppressions.json` and `lintel-baseline.json` empty, and they stay that way.
-`./scripts/check` fails if either grows, is deleted, or if new code gains a `noqa` / `eslint-disable` / `@ts-*` comment.
-After fixing a baselined violation: `npx eslint . --prune-suppressions` and `lintel_check.py --prune-baseline`.
-Adopting lintel in an older repo: [lintel baselines](https://github.com/bishalu/lintel/blob/v0.1.0/python/README.md#baselines).
+## Hooks
+`uvx pre-commit install` installs two hooks from `.pre-commit-config.yaml`. The commit hook runs `./scripts/check` on
+what you are committing; the push hook runs `./scripts/check --pre-push`, which also re-checks every pushed commit, so
+a commit made with `--no-verify` is still caught. `./scripts/check` fails when the hooks are not installed. Claude Code
+agents get `.claude/settings.json` on top: a hook that refuses commands which skip the gate, and deny rules on lint
+config.
 
-New code never goes into a baseline. Fix it, or change the rule in lintel with a reason.
+## Baselines and exceptions
+This template ships `eslint-suppressions.json` empty and no suppression comments, and it stays that way: new code is
+fixed, not baselined. `./scripts/check` fails when a baseline grows or is deleted, when a new suppression comment lacks
+`reason=...; until=YYYY-MM-DD` or the owner's approval, when an `until=` date has passed, and when lint config, the gate
+or `.claude/` changes without the owner. The owner approves with `LINTEL_OWNER=1 git commit` (and `git push`). Formats
+and adoption in an older repo: [lintel baselines](https://github.com/bishalu/lintel/blob/v0.2.0/python/README.md#baselines).
 
 ## Upgrading lintel
-Bump `lintel` in package.json **and** `git -C .lint-config checkout <tag>` to the same tag, run `./scripts/check`, commit both.
-`./scripts/check` fails if the two pins differ.
+`git -C .lint-config fetch --tags && git -C .lint-config checkout <tag> && npm install`, run `./scripts/check`, then
+the owner commits with `LINTEL_OWNER=1`. The submodule is the one pin: npm reads lintel from it (`file:.lint-config`).
