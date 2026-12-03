@@ -12,7 +12,6 @@ export default [
       'lintel/no-silent-config-fallback': ['error', { settingsFiles: ['web/src/config/settings.ts'] }],
       'lintel/no-hardcoded-data-paths': ['error', { settingsFiles: ['web/src/config/settings.ts'] }],
       'lintel/one-logger': ['error', { loggerFiles: ['web/src/lib/log.ts'] }],
-      'lintel/model-id-registry': ['warn', { registryFiles: ['web/src/lib/models.ts'] }],
     },
   },
   ...repoRules,

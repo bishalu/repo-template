@@ -1,25 +1,43 @@
 #!/usr/bin/env bash
-# The one gate. The pre-commit hook runs exactly this, and so should agents before saying "done".
-# Each half runs only if its stack is present, so a single-stack repo just deletes the other half.
+# The one gate. The pre-commit hook runs it, the pre-push hook runs it with --pre-push, and agents run it before
+# saying "done". Each stack's half runs only if that stack is present, so a single-stack repo deletes the other half.
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 
 step() { printf '\n== %s\n' "$*"; }
+fail() { printf '%s\nSee docs/rules/README.md#%s\n' "$1" "$2"; exit 1; }
+L=.lint-config/python
 
-step "baselines only shrink, lint config not loosened (vs HEAD)"
-python3 -I .lint-config/python/baseline_guard.py
+[ -f "$L/baseline_guard.py" ] || fail "lintel is missing. Run: git submodule update --init" "upgrading-lintel"
 
-if [ -f package.json ] && [ -e .lint-config/.git ]; then
-  step "lintel pins match (package.json and .lint-config)"
-  npm_ref="$(sed -n 's/.*"lintel": *"[^"#]*#\([^"]*\)".*/\1/p' package.json)"
-  pinned="$(git -C .lint-config rev-parse --verify --quiet "${npm_ref}^{commit}" || true)"
-  if [ -z "$npm_ref" ] || [ "$pinned" != "$(git -C .lint-config rev-parse HEAD)" ]; then
-    echo "package.json pins lintel at '${npm_ref:-?}' but .lint-config is at $(git -C .lint-config describe --tags --always)."
-    echo "JS and Python rules must come from the same release: bump both to one tag (git -C .lint-config fetch --tags"
-    echo "first if the tag is missing). See docs/rules/README.md#upgrading-lintel"
-    exit 1
+step "git hooks installed"
+[ -z "$(git config core.hooksPath || true)" ] || fail "core.hooksPath is set, so the hooks below never run. Run: git config --unset core.hooksPath" "hooks"
+for hook in pre-commit pre-push; do
+  grep -qs "pre-commit" "$(git rev-parse --git-path "hooks/$hook")" \
+    || fail "The $hook hook is not installed, so nothing stops a bad commit or push. Run: uvx pre-commit install" "hooks"
+done
+
+if [ "${1:-}" = "--pre-push" ]; then
+  step "pushed commits: baselines, suppressions, lint config"
+  python3 -I "$L/baseline_guard.py" --pre-push
+  if [ "${PRE_COMMIT_TO_REF:-HEAD}" != "$(git rev-parse HEAD)" ] && [ "${PRE_COMMIT_TO_REF:-HEAD}" != HEAD ]; then
+    echo "Pushing a ref other than HEAD: the commits were re-checked above; run ./scripts/check on that branch."
+    exit 0
   fi
+  git diff --quiet HEAD -- || fail "Uncommitted changes: commit or stash them so the check sees exactly what you push." "hooks"
+else
+  step "baselines only shrink, suppressions carry a reason and expiry, lint config unchanged (vs HEAD)"
+  python3 -I "$L/baseline_guard.py"
 fi
+
+step "docs: links resolve, CLAUDE.md imports AGENTS.md, AGENTS.md is a map"
+python3 -I "$L/doc_check.py"
+step "shell scripts are all scanned"
+python3 -I "$L/shell_coverage.py"
+
+step "ast-grep (lintel Python and shell rules; baseline: inline ignore comments)"
+if [ -f package.json ]; then npm run -s lint:ast-grep
+else uvx --from ast-grep-cli==0.51.3 ast-grep scan --error=unused-suppression . .claude; fi
 
 if [ -f package.json ]; then
   step "eslint (lintel + tools/lint; baseline: eslint-suppressions.json)"; npm run -s lint
@@ -34,7 +52,6 @@ fi
 
 if [ -f pyproject.toml ]; then
   step "ruff (lintel base; baseline: noqa + RUF100)"; uv run ruff check .
-  step "lintel-check (baseline: lintel-baseline.json)"; uv run python -I .lint-config/python/lintel_check.py
   step "types (pyright strict)";            uv run pyright
   step "boundaries (import-linter)";        uv run lint-imports
   step "dead code (vulture)";               uv run vulture src tests --min-confidence 80
