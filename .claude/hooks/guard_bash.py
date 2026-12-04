@@ -32,7 +32,8 @@ PRE_COMMIT_NAMES = {"pre-commit", "pre_commit", "prek"}
 RESERVED_WORDS = {"if", "then", "elif", "else", "while", "until", "do", "{", "!"}
 WRAPPERS = {  # each wrapper, and its options that take the next word as their value
     "env": {"-u", "--unset", "-C", "--chdir"},
-    "sudo": {"-u", "--user", "-g", "--group", "-D", "--chdir", "-C", "--close-from", "-h", "--host", "-p", "--prompt"},
+    "sudo": {"-u", "--user", "-g", "--group", "-D", "--chdir", "-C", "--close-from", "-p", "--prompt", "-r", "--role"}
+    | {"-t", "--type", "-U", "--other-user", "-R", "--chroot", "-T", "--command-timeout"},
     "nice": {"-n", "--adjustment"},
     "timeout": {"-k", "--kill-after", "-s", "--signal"},
     "xargs": {"-I", "-n", "-s", "-a", "-d", "-E", "-L", "-P", "--arg-file", "--delimiter", "--max-args", "--max-procs"},

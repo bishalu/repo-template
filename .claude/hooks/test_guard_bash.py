@@ -62,6 +62,15 @@ DENY = {
     "env -u and -C before git commit -n": "env -u HOME -C . git commit -n -m wip",
     "sudo -n takes no value": "sudo -n git commit -n -m wip",
     "sudo -D before git commit -n": "sudo -D . git commit -n -m wip",
+    "sudo -R before git commit -n": "sudo -R / git commit -n -m wip",
+    "sudo -U before git commit -n": "sudo -U root git commit -n -m wip",
+    "sudo -h takes no value": "sudo -h git commit -n -m wip",
+    "nice -n before git commit -n": "nice -n 5 git commit -n -m wip",
+    "timeout -k before git commit -n": "timeout -k 5 10 git commit -n -m wip",
+    "xargs -I before git commit -n": "xargs -I {} git commit -n -m {}",
+    "stdbuf -o before git commit -n": "stdbuf -o L git commit -n -m wip",
+    "exec -a before git commit -n": "exec -a foo git commit -n -m wip",
+    "time -f before git commit -n": "time -f %e git commit -n -m wip",
 }
 
 ALLOW = {
