@@ -71,6 +71,9 @@ DENY = {
     "stdbuf -o before git commit -n": "stdbuf -o L git commit -n -m wip",
     "exec -a before git commit -n": "exec -a foo git commit -n -m wip",
     "time -f before git commit -n": "time -f %e git commit -n -m wip",
+    "sudo -nu clustered": "sudo -nu root git commit -n -m wip",
+    "env -iC clustered": "env -iC . git commit -n -m wip",
+    "xargs -0I clustered": "xargs -0I {} git commit -n -m {}",
 }
 
 ALLOW = {
@@ -103,6 +106,8 @@ ALLOW = {
     "hash in a word": "curl -s https://example.com/page#top | head -n 3",
     "env assignment before git status": "env FOO=1 git status",
     "env -C before a plain commit": "env -C . git commit -m wip",
+    "sudo -nu clustered before git status": "sudo -nu root git status",
+    "stdbuf -oL is one word": "stdbuf -oL git status",
     "message quotes an env -C bypass": 'git commit -m "Deny env -C . git commit -n in the agent guard"',
 }
 

@@ -263,6 +263,18 @@ def check_git(args: list[str]) -> str | None:
     return None
 
 
+def takes_value(option: str, value_opts: set[str]) -> bool:
+    """Whether a wrapper option, alone or ending a short-option cluster such as -nu, takes the next word."""
+    if option in value_opts:
+        return True
+    if not re.fullmatch(r"-[A-Za-z0-9]{2,}", option):
+        return False
+    for j, flag in enumerate(option[1:]):
+        if "-" + flag in value_opts:
+            return j == len(option) - 2
+    return False
+
+
 def check_segment(seg: list[str]) -> str | None:
     i, wrapper = 0, None
     while i < len(seg):
@@ -276,7 +288,7 @@ def check_segment(seg: list[str]) -> str | None:
         elif os.path.basename(word) in WRAPPERS:
             wrapper = os.path.basename(word)
         elif wrapper and (word.startswith("-") or word[:1].isdigit()):
-            if word in WRAPPERS[wrapper]:
+            if takes_value(word, WRAPPERS[wrapper]):
                 i += 1
         else:
             break
