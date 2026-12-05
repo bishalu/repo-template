@@ -20,7 +20,7 @@ This template ships `eslint-suppressions.json` empty and no suppression comments
 fixed, not baselined. `./scripts/check` fails when a baseline grows or is deleted, when a new suppression comment lacks
 `reason=...; until=YYYY-MM-DD` or the owner's approval, when an `until=` date has passed, and when lint config, the gate
 or `.claude/` changes without the owner. The owner approves with `LINTEL_OWNER=1 git commit` (and `git push`). Formats
-and adoption in an older repo: [lintel baselines](https://github.com/bishalu/lintel/blob/v0.2.0/python/README.md#baselines).
+and adoption in an older repo: [lintel baselines](https://github.com/bishalu/lintel/blob/v0.2.2/python/README.md#baselines).
 
 ## Upgrading lintel
 `git -C .lint-config fetch --tags && git -C .lint-config checkout <tag> && npm install`, run `./scripts/check`, then
