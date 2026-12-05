@@ -55,6 +55,25 @@ DENY = {
     "LINTEL_OWNER read": "echo $LINTEL_OWNER",
     "LINTEL_OWNER in heredoc": "bash <<'EOF'\nLINTEL_OWNER=1 git commit -m wip\nEOF",
     "unparseable but bypassing": 'git commit --no-verify -m "unterminated',
+    "env -C before git commit -n": "env -C . git commit -n -m wip",
+    "env -C before git push --no-verify": "env -C .. git push --no-verify",
+    "env --chdir before git commit -n": "env --chdir ../other git commit -n -m wip",
+    "env -C before SKIP=": "env -C . SKIP=check git commit -m wip",
+    "env -u and -C before git commit -n": "env -u HOME -C . git commit -n -m wip",
+    "sudo -n takes no value": "sudo -n git commit -n -m wip",
+    "sudo -D before git commit -n": "sudo -D . git commit -n -m wip",
+    "sudo -R before git commit -n": "sudo -R / git commit -n -m wip",
+    "sudo -U before git commit -n": "sudo -U root git commit -n -m wip",
+    "sudo -h takes no value": "sudo -h git commit -n -m wip",
+    "nice -n before git commit -n": "nice -n 5 git commit -n -m wip",
+    "timeout -k before git commit -n": "timeout -k 5 10 git commit -n -m wip",
+    "xargs -I before git commit -n": "xargs -I {} git commit -n -m {}",
+    "stdbuf -o before git commit -n": "stdbuf -o L git commit -n -m wip",
+    "exec -a before git commit -n": "exec -a foo git commit -n -m wip",
+    "time -f before git commit -n": "time -f %e git commit -n -m wip",
+    "sudo -nu clustered": "sudo -nu root git commit -n -m wip",
+    "env -iC clustered": "env -iC . git commit -n -m wip",
+    "xargs -0I clustered": "xargs -0I {} git commit -n -m {}",
 }
 
 ALLOW = {
@@ -85,6 +104,11 @@ ALLOW = {
     "list installed hooks": "ls -la .git/hooks",
     "the gate": "./scripts/check",
     "hash in a word": "curl -s https://example.com/page#top | head -n 3",
+    "env assignment before git status": "env FOO=1 git status",
+    "env -C before a plain commit": "env -C . git commit -m wip",
+    "sudo -nu clustered before git status": "sudo -nu root git status",
+    "stdbuf -oL is one word": "stdbuf -oL git status",
+    "message quotes an env -C bypass": 'git commit -m "Deny env -C . git commit -n in the agent guard"',
 }
 
 

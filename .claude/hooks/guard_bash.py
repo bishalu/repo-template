@@ -27,11 +27,23 @@ HEREDOC = re.compile(r"<-?\s*\\?(['\"]?)([^\s'\"<>;&|()]+)\1")
 OPS = {";", "&", "|", "(", ")"}
 SUBSTITUTION = "$()"
 ASSIGN = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
-WRAPPER_VALUE_OPTS = {"-u", "-n", "-I", "-s", "-k"}
 ASSIGNING_BUILTINS = {"export", "declare", "typeset", "readonly", "local"}
 PRE_COMMIT_NAMES = {"pre-commit", "pre_commit", "prek"}
 RESERVED_WORDS = {"if", "then", "elif", "else", "while", "until", "do", "{", "!"}
-WRAPPERS = {"sudo", "command", "builtin", "exec", "nohup", "time", "nice", "xargs", "timeout", "stdbuf", "env"}
+WRAPPERS = {  # each wrapper, and its options that take the next word as their value
+    "env": {"-u", "--unset", "-C", "--chdir"},
+    "sudo": {"-u", "--user", "-g", "--group", "-D", "--chdir", "-C", "--close-from", "-p", "--prompt", "-r", "--role"}
+    | {"-t", "--type", "-U", "--other-user", "-R", "--chroot", "-T", "--command-timeout"},
+    "nice": {"-n", "--adjustment"},
+    "timeout": {"-k", "--kill-after", "-s", "--signal"},
+    "xargs": {"-I", "-n", "-s", "-a", "-d", "-E", "-L", "-P", "--arg-file", "--delimiter", "--max-args", "--max-procs"},
+    "stdbuf": {"-i", "-o", "-e", "--input", "--output", "--error"},
+    "exec": {"-a"},
+    "time": {"-f", "--format", "-o", "--output"},
+    "command": set(),
+    "builtin": set(),
+    "nohup": set(),
+}
 SHELLS = {"sh", "bash", "zsh", "dash", "ksh"}
 COMMIT_VALUE_OPTS = {
     "--message",
@@ -251,8 +263,20 @@ def check_git(args: list[str]) -> str | None:
     return None
 
 
+def takes_value(option: str, value_opts: set[str]) -> bool:
+    """Whether a wrapper option, alone or ending a short-option cluster such as -nu, takes the next word."""
+    if option in value_opts:
+        return True
+    if not re.fullmatch(r"-[A-Za-z0-9]{2,}", option):
+        return False
+    for j, flag in enumerate(option[1:]):
+        if "-" + flag in value_opts:
+            return j == len(option) - 2
+    return False
+
+
 def check_segment(seg: list[str]) -> str | None:
-    i, wrapped = 0, False
+    i, wrapper = 0, None
     while i < len(seg):
         word = seg[i]
         if ASSIGN.match(word):
@@ -262,9 +286,9 @@ def check_segment(seg: list[str]) -> str | None:
         elif word in RESERVED_WORDS:
             pass
         elif os.path.basename(word) in WRAPPERS:
-            wrapped = True
-        elif wrapped and (word.startswith("-") or word[:1].isdigit()):
-            if word in WRAPPER_VALUE_OPTS:
+            wrapper = os.path.basename(word)
+        elif wrapper and (word.startswith("-") or word[:1].isdigit()):
+            if takes_value(word, WRAPPERS[wrapper]):
                 i += 1
         else:
             break
