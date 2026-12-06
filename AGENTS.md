@@ -23,6 +23,8 @@ Map of this repo. Rules live in checks, not here: if `./scripts/check` passes, t
 Read the error: it says what to do instead and links the rule's README. Fix the code. Suppressions, baseline entries,
 lint-config and hook changes need the owner, who approves them with `LINTEL_OWNER=1`; agents never set it or skip
 hooks. If a rule is wrong, say so, so it gets fixed in lintel.
+The gate stops accidental and drive-by changes, not deliberate local subversion: crafted refs, merge drivers or
+hand-written merge state can get past it, as can anyone who skips hooks, so those are not treated as gate bugs.
 
 ## When the owner corrects you
 A mistake that happened twice becomes a check, not a sentence here: run [`/correct`](.claude/skills/correct/SKILL.md).
