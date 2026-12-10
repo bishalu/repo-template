@@ -9,15 +9,16 @@
 ## Hooks
 `uvx pre-commit install` installs two hooks from `.pre-commit-config.yaml`, and `./scripts/check --install` installs
 the pinned gitleaks. The commit hook runs `./scripts/check` on what you are committing: the staged index, checked in a
-temporary worktree, so unstaged edits and untracked files neither fail nor pass it. The push hook runs
-`./scripts/check --pre-push`, which also re-checks each pushed commit that no remote has yet, so a commit made with
-`--no-verify` is still caught. gitleaks scans the staged diff at commit and the pushed commits at push, and prints only
-the rule, file, line and commit of a finding, never the secret. pre-commit hands the push hook one ref, so push one
-branch at a time. `./scripts/check` fails when the hooks or gitleaks are not installed. Its own tests:
-`python3 -I scripts/check_test.py` (the push hook runs them). Claude Code agents get
-`.claude/settings.json` on top: a hook that refuses commands which skip the gate, and deny rules on lint config, the
-gate and `.git/hooks`. `tools/lint` may only switch on `repo/` rules; lintel's rules and ignores are set in
-`eslint.config.js`.
+temporary worktree, so unstaged edits and untracked files neither fail nor pass it. Run by hand, it judges the staged
+index too, so it first asks you to stage your work (`git add -A`). The push hook runs `./scripts/check --pre-push`,
+which also re-checks each pushed commit that no remote has yet, so a commit made with `--no-verify` is still caught.
+gitleaks scans the staged diff at commit and the pushed commits at push (merge commits too), with the `.gitleaks.toml`
+and `.gitleaksignore` of the commit it judges, never working-tree copies or `GITLEAKS_CONFIG`, and prints only the
+rule, file, line and commit of a finding, never the secret. pre-commit hands the push hook one ref, so push one branch
+at a time. `./scripts/check` fails when the hooks or gitleaks are not installed. Its own tests: `python3 -I
+scripts/check_test.py` (the push hook runs them). Claude Code agents get `.claude/settings.json` on top: a hook that
+refuses commands which skip the gate, and deny rules on lint config, the gate and `.git/hooks`. `tools/lint` may only
+switch on `repo/` rules; lintel's rules and ignores are set in `eslint.config.js`.
 
 ## Baselines and exceptions
 This template ships `eslint-suppressions.json` empty and no suppression comments, and it stays that way: new code is

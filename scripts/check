@@ -20,7 +20,7 @@ L="$ROOT/.lint-config/python"
 
 # gitleaks: the pinned version on PATH, else the checksum-verified copy ./scripts/check --install put in git's common dir.
 gitleaks_bin() {
-  if command -v gitleaks >/dev/null && gitleaks version 2>/dev/null | grep -q "$GITLEAKS_VERSION"; then
+  if command -v gitleaks >/dev/null && [ "$(gitleaks version 2>/dev/null)" = "$GITLEAKS_VERSION" ]; then
     command -v gitleaks
   elif [ -x "$TOOLS/gitleaks-$GITLEAKS_VERSION/gitleaks" ]; then
     echo "$TOOLS/gitleaks-$GITLEAKS_VERSION/gitleaks"
@@ -43,10 +43,25 @@ install() {
   "$(gitleaks_bin)" version
 }
 
-# gitleaks with only the rule, file, line and commit of each finding shown, never the matched text.
+# gitleaks over the commits in --log-opts, with only the rule, file, line and commit of each finding shown, never the
+# matched text. Its config and ignore file are the ones tracked in commit $1 (else gitleaks' defaults): never a working
+# tree file or an environment variable, which could silence a finding without being committed. A scan gitleaks could
+# not run fails closed: it logs the error and exits 0 when its git log fails.
 leaks() {
-  local out rc=0
-  out="$("$GITLEAKS" git "$@" --redact -v --no-color --no-banner --log-level error 2>&1)" || rc=$?
+  local ref=$1 out rc=0 cfg
+  shift
+  cfg="$(mktemp -d)"
+  git show "$ref:.gitleaks.toml" > "$cfg/gitleaks.toml" 2>/dev/null || printf '[extend]\nuseDefault = true\n' > "$cfg/gitleaks.toml"
+  git show "$ref:.gitleaksignore" > "$cfg/.gitleaksignore" 2>/dev/null || : > "$cfg/.gitleaksignore"
+  # The source is git's own directory: gitleaks reads a .gitleaksignore in the directory it scans, whatever
+  # --gitleaks-ignore-path says.
+  out="$(env -u GITLEAKS_CONFIG -u GITLEAKS_CONFIG_TOML "$GITLEAKS" git "$COMMON" "$@" --config "$cfg/gitleaks.toml" \
+    --gitleaks-ignore-path "$cfg" --redact -v --no-color --no-banner --log-level error 2>&1)" || rc=$?
+  rm -rf "$cfg"
+  if printf '%s\n' "$out" | grep -qE '^[^ ]+ (ERR|FTL) ' || { [ "$rc" -ne 0 ] && ! printf '%s\n' "$out" | grep -q '^RuleID:'; }; then
+    printf '%s\n' "$out" | grep -vE '^(Secret|Match|Fingerprint):'
+    fail "gitleaks could not scan (exit $rc), so secrets were not checked: fix the error above." "hooks"
+  fi
   printf '%s\n' "$out" | grep -E '^(RuleID|File|Line|Commit):' || true
   return "$rc"
 }
@@ -70,7 +85,7 @@ if [ "${1:-}" = "--pre-push" ]; then
   step "pushed commits: baselines, suppressions, lint config"
   python3 -I "$L/baseline_guard.py" --pre-push
   step "secrets in the pushed commits (gitleaks)"
-  leaks --log-opts="$PUSHED --not --remotes" \
+  leaks "$PUSHED" --log-opts="$PUSHED --not --remotes --diff-merges=first-parent" \
     || fail "gitleaks found a secret in a pushed commit. Rewrite that commit locally before pushing." "hooks"
   if [ "$PUSHED" != "$(git rev-parse HEAD)" ]; then
     echo "Pushing a ref other than HEAD: the commits were re-checked above; run ./scripts/check on that branch."
@@ -78,9 +93,15 @@ if [ "${1:-}" = "--pre-push" ]; then
   fi
   git diff --quiet HEAD -- || fail "Uncommitted changes: commit or stash them so the check sees exactly what you push." "hooks"
 else
-  # The index as a commit: git commit's own index when the hook runs (GIT_INDEX_FILE), else .git/index.
+  # The index as a commit: git commit's own index when the hook runs (git sets GIT_INDEX_FILE for it), else .git/index.
+  # Run by hand, the check judges only what is staged, so it refuses work that is not.
+  if [ -z "${GIT_INDEX_FILE:-}" ] && { ! git diff --quiet -- || [ -n "$(git ls-files --others --exclude-standard)" ]; }; then
+    fail "Unstaged or untracked changes: stage them (git add -A) so the check sees what you will commit." "hooks"
+  fi
   tree="$(git write-tree)"
   unset GIT_INDEX_FILE
+  export GIT_AUTHOR_NAME=scripts/check GIT_AUTHOR_EMAIL=check@localhost  # the snapshot needs no real identity
+  export GIT_COMMITTER_NAME=scripts/check GIT_COMMITTER_EMAIL=check@localhost
   if head="$(git rev-parse -q --verify HEAD)"; then
     snapshot="$(git commit-tree "$tree" -p "$head" -m "scripts/check snapshot of the index")"
     range="$head..$snapshot"
@@ -91,8 +112,8 @@ else
   step "baselines only shrink, suppressions carry a reason and expiry, lint config unchanged (staged vs HEAD)"
   python3 -I "$L/baseline_guard.py" --base HEAD --head "$snapshot"
   step "secrets in the staged changes (gitleaks)"
-  leaks --log-opts="$range" \
-    || fail "gitleaks found a secret in the staged changes. Unstage it and keep it out of git. A deliberate test fixture line ends with a gitleaks:allow comment." "hooks"
+  leaks "$snapshot" --log-opts="$range" \
+    || fail "gitleaks found a secret in the staged changes. Unstage it and keep it out of git." "hooks"
   step "the rest runs on the staged tree, in a temporary worktree"
   WT="$(mktemp -d)/tree"
   trap 'git -C "$ROOT" worktree remove --force "$WT" >/dev/null 2>&1 || true; rm -rf "$(dirname "$WT")"' EXIT
