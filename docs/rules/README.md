@@ -7,10 +7,14 @@
 | boundaries | `.dependency-cruiser.cjs`, `.importlinter` | [architecture.md](../architecture.md#layers) |
 
 ## Hooks
-`uvx pre-commit install` installs two hooks from `.pre-commit-config.yaml`. The commit hook runs `./scripts/check` on
-what you are committing; the push hook runs `./scripts/check --pre-push`, which also re-checks each pushed commit that
-no remote has yet, so a commit made with `--no-verify` is still caught. pre-commit hands the push hook one ref, so push
-one branch at a time. `./scripts/check` fails when the hooks are not installed. Claude Code agents get
+`uvx pre-commit install` installs two hooks from `.pre-commit-config.yaml`, and `./scripts/check --install` installs
+the pinned gitleaks. The commit hook runs `./scripts/check` on what you are committing: the staged index, checked in a
+temporary worktree, so unstaged edits and untracked files neither fail nor pass it. The push hook runs
+`./scripts/check --pre-push`, which also re-checks each pushed commit that no remote has yet, so a commit made with
+`--no-verify` is still caught. gitleaks scans the staged diff at commit and the pushed commits at push, and prints only
+the rule, file, line and commit of a finding, never the secret. pre-commit hands the push hook one ref, so push one
+branch at a time. `./scripts/check` fails when the hooks or gitleaks are not installed. Its own tests:
+`python3 -I scripts/check_test.py` (the push hook runs them). Claude Code agents get
 `.claude/settings.json` on top: a hook that refuses commands which skip the gate, and deny rules on lint config, the
 gate and `.git/hooks`. `tools/lint` may only switch on `repo/` rules; lintel's rules and ignores are set in
 `eslint.config.js`.
@@ -20,7 +24,7 @@ This template ships `eslint-suppressions.json` empty and no suppression comments
 fixed, not baselined. `./scripts/check` fails when a baseline grows or is deleted, when a new suppression comment lacks
 `reason=...; until=YYYY-MM-DD` or the owner's approval, when an `until=` date has passed, and when lint config, the gate
 or `.claude/` changes without the owner. The owner approves with `LINTEL_OWNER=1 git commit` (and `git push`). Formats
-and adoption in an older repo: [lintel baselines](https://github.com/bishalu/lintel/blob/v0.2.2/python/README.md#baselines).
+and adoption in an older repo: [lintel baselines](https://github.com/bishalu/lintel/blob/v0.2.3/python/README.md#baselines).
 
 ## Upgrading lintel
 `git -C .lint-config fetch --tags && git -C .lint-config checkout <tag> && npm install`, run `./scripts/check`, then
