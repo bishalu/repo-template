@@ -256,6 +256,15 @@ class Gate(Repo):
         git(self.repo, "add", "later.txt")
         self.assertPasses(self.check())
 
+    def test_a_tracked_config_cannot_extend_a_file_by_path(self) -> None:
+        self.write(".gitleaks.local.toml", ALLOW)
+        self.write(".gitleaks.toml", '[extend]\npath = ".gitleaks.local.toml"\n')
+        git(self.repo, "add", ".gitleaks.toml")
+        self.stage_secret()
+        self.assertFails(self.check(LINTEL_OWNER="1"), "extends a file by path")
+        git(self.repo, "commit", "-q", "-m", "a commit the hooks never saw")
+        self.assertFails(self.push(), "extends a file by path")
+
     def test_renaming_an_allowed_file_does_not_hide_its_secret(self) -> None:
         self.write(".gitleaks.toml", ALLOW)
         git(self.repo, "add", ".gitleaks.toml")
@@ -422,6 +431,15 @@ class StagedPython(Repo):
         git(self.repo, "add", "-A")
         self.probe(2)
         self.assertFails(self.check(), "test_staged_value")
+
+    def test_a_staged_pyproject_must_match_the_staged_lock(self) -> None:
+        pyproject = (self.repo / "pyproject.toml").read_text()
+        self.assertIn(', "httpx>=0.28"', pyproject)
+        self.write("pyproject.toml", pyproject.replace(', "httpx>=0.28"', ""))
+        git(self.repo, "add", "pyproject.toml")
+        result = self.check()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("uv.lock", result.stderr)  # uv's own message
 
 
 if __name__ == "__main__":

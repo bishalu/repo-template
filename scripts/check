@@ -54,9 +54,9 @@ install() {
 # was committed; remerge shows nothing for an octopus merge, so those are also scanned against their first parent.
 # A scan gitleaks could not run fails closed: it logs the error and exits 0 when its git log fails.
 LOG_PIN="--no-color --root --text --no-textconv --no-ext-diff --src-prefix=a/ --dst-prefix=b/ --no-renames"
-gitleaks_scan() {
-  env -u GITLEAKS_CONFIG -u GITLEAKS_CONFIG_TOML GIT_DIR="$COMMON" "$GITLEAKS" git "$1" --log-opts="$LOG_PIN $2" \
-    --config "$1/gitleaks.toml" --gitleaks-ignore-path "$1" --redact -v --no-color --no-banner --log-level error 2>&1
+gitleaks_scan() {  # from the temporary directory, so nothing gitleaks resolves by relative path reaches the work tree
+  (cd "$1" && env -u GITLEAKS_CONFIG -u GITLEAKS_CONFIG_TOML GIT_DIR="$COMMON" "$GITLEAKS" git . --log-opts="$LOG_PIN $2" \
+    --config "$1/gitleaks.toml" --gitleaks-ignore-path "$1" --redact -v --no-color --no-banner --log-level error 2>&1)
 }
 leaks() {
   local ref=$1 commits=$2 out more rc=0 more_rc cfg
@@ -65,6 +65,10 @@ leaks() {
   cfg="$(mktemp -d)"
   git show "$ref:.gitleaks.toml" > "$cfg/gitleaks.toml" 2>/dev/null || printf '[extend]\nuseDefault = true\n' > "$cfg/gitleaks.toml"
   git show "$ref:.gitleaksignore" > "$cfg/.gitleaksignore" 2>/dev/null || : > "$cfg/.gitleaksignore"
+  # An [extend] path would load a file the commit need not hold (an ignored local file, or one outside the repo).
+  python3 -I -c 'import sys, tomllib; sys.exit("path" in tomllib.load(open(sys.argv[1], "rb")).get("extend", {}))' \
+    "$cfg/gitleaks.toml" 2>/dev/null \
+    || fail "The committed .gitleaks.toml is not valid TOML or extends a file by path: inline that file's rules." "hooks"
   out="$(gitleaks_scan "$cfg" "--diff-merges=remerge $commits")" || rc=$?
   if [ -n "$(git rev-list --min-parents=3 "${range[@]}")" ]; then
     more="$(gitleaks_scan "$cfg" "--diff-merges=first-parent --min-parents=3 $commits")" || { more_rc=$?; [ "$rc" -ne 0 ] || rc=$more_rc; }
@@ -145,7 +149,7 @@ fi
 UV=(uv run)
 if [ "$PWD" != "$ROOT" ] && [ -f pyproject.toml ]; then
   step "Python environment for the staged tree (uv sync --frozen)"
-  uv sync --frozen -q
+  uv sync --locked -q  # --locked: a staged pyproject.toml that the staged uv.lock does not match fails, as at push
   UV=(uv run --frozen)
 fi
 

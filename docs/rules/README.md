@@ -16,12 +16,12 @@ also refuses a `.lint-config` checkout that differs from the staged pin, since l
 `--no-verify` is still caught. It refuses uncommitted changes and untracked files when the pushed branch is checked
 out. gitleaks scans the staged diff at commit and the pushed commits at push (of a merge, what the merge itself
 changed), with the `.gitleaks.toml` and `.gitleaksignore` of the commit it judges, never working-tree copies or
-`GITLEAKS_CONFIG`, and prints only the rule, file, line and commit of a finding, never the secret. pre-commit hands
-the push hook one ref, so push one branch at a time. `./scripts/check` fails when the hooks or gitleaks are not
-installed, and needs git 2.38 or later. Its own tests: `python3 -I scripts/check_test.py` (the push hook runs them).
-Claude Code agents get `.claude/settings.json` on top: a hook that refuses commands which skip the gate, and deny
-rules on lint config, the gate and `.git/hooks`. `tools/lint` may only switch on `repo/` rules; lintel's rules and
-ignores are set in `eslint.config.js`.
+`GITLEAKS_CONFIG` (so `.gitleaks.toml` may not `[extend]` a file by path), and prints only the rule, file, line and
+commit of a finding, never the secret. pre-commit hands the push hook one ref, so push one branch at a time.
+`./scripts/check` fails when the hooks or gitleaks are not installed, and needs git 2.38 or later. Its own tests:
+`python3 -I scripts/check_test.py` (the push hook runs them). Claude Code agents get `.claude/settings.json` on top: a
+hook that refuses commands which skip the gate, and deny rules on lint config, the gate and `.git/hooks`. `tools/lint`
+may only switch on `repo/` rules; lintel's rules and ignores are set in `eslint.config.js`.
 
 ## Baselines and exceptions
 This template ships `eslint-suppressions.json` empty and no suppression comments, and it stays that way: new code is
