@@ -48,23 +48,33 @@ install() {
 # never a working-tree file, a file in git's directory or an environment variable, which could silence a finding
 # without being committed. gitleaks reads a .gitleaksignore in the directory it scans, so it scans a temporary
 # directory holding only that file, with GIT_DIR naming the repository. git log is pinned against config and
-# attributes that would hide a diff from it (color, root commits, prefixes, -diff, textconv). Merges show only what
-# the merge itself changed (remerge), so content merged in from elsewhere is judged where it was committed. A scan
-# gitleaks could not run fails closed: it logs the error and exits 0 when its git log fails.
+# attributes that would hide a diff from it (color, root commits, prefixes, -diff, textconv, external diff, renames).
+# A merge shows only what the merge itself changed (remerge), so content merged in from elsewhere is judged where it
+# was committed; remerge shows nothing for an octopus merge, so those are also scanned against their first parent.
+# A scan gitleaks could not run fails closed: it logs the error and exits 0 when its git log fails.
+LOG_PIN="--no-color --root --text --no-textconv --no-ext-diff --src-prefix=a/ --dst-prefix=b/ --no-renames"
+gitleaks_scan() {
+  env -u GITLEAKS_CONFIG -u GITLEAKS_CONFIG_TOML GIT_DIR="$COMMON" "$GITLEAKS" git "$1" --log-opts="$LOG_PIN $2" \
+    --config "$1/gitleaks.toml" --gitleaks-ignore-path "$1" --redact -v --no-color --no-banner --log-level error 2>&1
+}
 leaks() {
-  local ref=$1 commits=$2 out rc=0 cfg
+  local ref=$1 commits=$2 out more rc=0 more_rc cfg
+  local -a range
+  read -ra range <<< "$commits"
   cfg="$(mktemp -d)"
   git show "$ref:.gitleaks.toml" > "$cfg/gitleaks.toml" 2>/dev/null || printf '[extend]\nuseDefault = true\n' > "$cfg/gitleaks.toml"
   git show "$ref:.gitleaksignore" > "$cfg/.gitleaksignore" 2>/dev/null || : > "$cfg/.gitleaksignore"
-  out="$(env -u GITLEAKS_CONFIG -u GITLEAKS_CONFIG_TOML GIT_DIR="$COMMON" "$GITLEAKS" git "$cfg" \
-    --log-opts="--no-color --root --text --no-textconv --no-ext-diff --src-prefix=a/ --dst-prefix=b/ --diff-merges=remerge $commits" \
-    --config "$cfg/gitleaks.toml" --gitleaks-ignore-path "$cfg" --redact -v --no-color --no-banner --log-level error 2>&1)" || rc=$?
+  out="$(gitleaks_scan "$cfg" "--diff-merges=remerge $commits")" || rc=$?
+  if [ -n "$(git rev-list --min-parents=3 "${range[@]}")" ]; then
+    more="$(gitleaks_scan "$cfg" "--diff-merges=first-parent --min-parents=3 $commits")" || { more_rc=$?; [ "$rc" -ne 0 ] || rc=$more_rc; }
+    out="$out"$'\n'"$more"
+  fi
   rm -rf "$cfg"
-  if printf '%s\n' "$out" | grep -qE '^[^ ]+ (ERR|FTL) ' || { [ "$rc" -ne 0 ] && ! printf '%s\n' "$out" | grep -q '^RuleID:'; }; then
-    printf '%s\n' "$out" | grep -vE '^(Secret|Match|Fingerprint):'
+  if grep -qE '^[^ ]+ (ERR|FTL) ' <<< "$out" || { [ "$rc" -ne 0 ] && ! grep -q '^RuleID:' <<< "$out"; }; then
+    grep -vE '^(Secret|Match|Fingerprint):' <<< "$out"
     fail "gitleaks could not scan (exit $rc), so secrets were not checked: fix the error above." "hooks"
   fi
-  printf '%s\n' "$out" | grep -E '^(RuleID|File|Line|Commit):' || true
+  grep -E '^(RuleID|File|Line|Commit):' <<< "$out" || true
   return "$rc"
 }
 
@@ -101,6 +111,9 @@ else
   if [ -z "${GIT_INDEX_FILE:-}" ] && { ! git diff --quiet -- || [ -n "$(git ls-files --others --exclude-standard)" ]; }; then
     fail "Unstaged or untracked changes: stage them (git add -A) so the check sees what you will commit." "hooks"
   fi
+  # lintel runs from the .lint-config checkout, so it must be exactly the commit the index pins.
+  git diff --quiet --ignore-submodules=untracked -- .lint-config \
+    || fail "The .lint-config checkout differs from the staged pin (another commit, or uncommitted lintel edits). Run: git submodule update, or stage the new pin." "upgrading-lintel"
   tree="$(git write-tree)"
   unset GIT_INDEX_FILE
   export GIT_AUTHOR_NAME=scripts/check GIT_AUTHOR_EMAIL=check@localhost  # the snapshot needs no real identity

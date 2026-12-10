@@ -203,16 +203,99 @@ class Gate(Repo):
         return self.check("--pre-push", PRE_COMMIT_FROM_REF="0" * 40, PRE_COMMIT_TO_REF=git(self.repo, "rev-parse", "HEAD"))
 
     def test_git_settings_cannot_hide_a_secret_from_gitleaks(self) -> None:
-        for key, value in (("color.ui", "always"), ("log.showRoot", "false"), ("diff.noprefix", "true")):
-            git(self.repo, "config", key, value)
-        (self.repo / ".git" / "info" / "attributes").write_text("* -diff\n")
-        (self.repo / ".git" / ".gitleaksignore").write_text("settings.env:aws-access-token:1\n")
-        self.write(".gitattributes", "*.env -diff\n")
-        git(self.repo, "add", ".gitattributes")
+        hiders = {  # each, alone, hides the secret from a plain `git log -p`, or from gitleaks
+            "color": ({"color.ui": "always"}, {}),
+            "no prefix": ({"diff.noprefix": "true"}, {}),
+            "mnemonic prefix": ({"diff.mnemonicPrefix": "true"}, {}),
+            "textconv": ({"diff.hide.textconv": "true"}, {".git/info/attributes": "*.env diff=hide\n"}),
+            "external diff": ({"diff.external": "true"}, {}),
+            "diff driver command": ({"diff.hide.command": "true"}, {".git/info/attributes": "*.env diff=hide\n"}),
+            "binary attribute": ({}, {".git/info/attributes": "*.env -diff\n"}),
+            "tracked binary attribute": ({}, {".gitattributes": "*.env -diff\n"}),
+            "ignore file in .git": ({}, {".git/.gitleaksignore": "settings.env:aws-access-token:1\n"}),
+        }
+        for name, (config, files) in hiders.items():
+            with self.subTest(name):
+                self.setUp()
+                for key, value in config.items():
+                    git(self.repo, "config", key, value)
+                for path, text in files.items():
+                    self.write(path, text)
+                if ".gitattributes" in files:
+                    git(self.repo, "add", ".gitattributes")
+                self.stage_secret()
+                self.assertFails(self.check(), "gitleaks found a secret in the staged changes", "settings.env")
+                git(self.repo, "commit", "-q", "-m", "a commit the hooks never saw")
+                self.assertFails(self.push(), "gitleaks found a secret in a pushed commit", "settings.env")
+
+    def test_renaming_an_allowed_file_does_not_hide_its_secret(self) -> None:
+        self.write(".gitleaks.toml", ALLOW)
+        git(self.repo, "add", ".gitleaks.toml")
+        self.stage_secret()
+        git(self.repo, "commit", "-q", "-m", "an allowed fixture")
+        git(self.repo, "mv", "settings.env", "prod.env")
+        self.assertFails(self.check(), "gitleaks found a secret in the staged changes", "prod.env")
+        git(self.repo, "commit", "-q", "-m", "a rename the hooks never saw")
+        self.assertFails(self.push(), "gitleaks found a secret in a pushed commit", "prod.env")
+
+    def test_a_secret_added_in_an_octopus_merge_fails(self) -> None:
+        for branch in ("b1", "b2"):
+            git(self.repo, "checkout", "-q", "-b", branch, "main")
+            self.write(f"{branch}.txt", f"{branch}\n")
+            git(self.repo, "add", f"{branch}.txt")
+            git(self.repo, "commit", "-q", "-m", branch)
+        git(self.repo, "checkout", "-q", "main")
+        self.write("main.txt", "main\n")
+        git(self.repo, "add", "main.txt")
+        git(self.repo, "commit", "-q", "-m", "main")
+        git(self.repo, "merge", "-q", "--no-commit", "b1", "b2")
         self.stage_secret()
         self.assertFails(self.check(), "gitleaks found a secret in the staged changes", "settings.env")
-        git(self.repo, "commit", "-q", "-m", "a commit the hooks never saw")
+        git(self.repo, "commit", "-q", "-m", "an octopus the hooks never saw")
         self.assertFails(self.push(), "gitleaks found a secret in a pushed commit", "settings.env")
+
+    def test_a_secret_staged_mid_merge_fails(self) -> None:
+        git(self.repo, "checkout", "-q", "-b", "side")
+        self.write("side.txt", "side\n")
+        git(self.repo, "add", "side.txt")
+        git(self.repo, "commit", "-q", "-m", "side")
+        git(self.repo, "checkout", "-q", "main")
+        git(self.repo, "merge", "-q", "--no-ff", "--no-commit", "side")
+        self.stage_secret()
+        self.assertFails(self.check(), "gitleaks found a secret in the staged changes", "settings.env")
+
+    def test_lintel_must_match_the_staged_pin(self) -> None:
+        (self.repo / ".lint-config").unlink()
+        git(self.tmp, "clone", "-q", "--shared", str((ROOT / ".lint-config").resolve()), str(self.repo / ".lint-config"))
+        git(self.repo, "add", "-f", ".lint-config")
+        git(self.repo, "commit", "-q", "-m", "pin lintel")
+        self.assertPasses(self.check())
+        rule = next(path for path in git(self.repo / ".lint-config", "ls-files").splitlines() if path.endswith(".md"))
+        with (self.repo / ".lint-config" / rule).open("a") as edited:
+            edited.write("\nweakened\n")
+        self.assertFails(self.check(), "The .lint-config checkout differs from the staged pin")
+
+    def test_without_the_pinned_gitleaks_the_check_fails(self) -> None:
+        (self.repo / ".git" / "lintel-tools").unlink(missing_ok=True)
+        shutil.rmtree(self.repo / ".git" / "lintel-tools", ignore_errors=True)
+        result = self.check(**self.fake_gitleaks("8.30.10"))
+        self.assertFails(result, "gitleaks 8.30.1 is not installed", "Run: ./scripts/check --install")
+
+    def test_a_push_run_by_hand_checks_head(self) -> None:
+        self.assertPasses(self.check("--pre-push"))
+        self.stage_secret()
+        git(self.repo, "commit", "-q", "-m", "a commit the hooks never saw")
+        self.assertFails(self.check("--pre-push"), "gitleaks found a secret in a pushed commit")
+
+    def test_a_push_of_another_branch_is_checked_without_checking_it_out(self) -> None:
+        git(self.repo, "checkout", "-q", "-b", "other")
+        self.write("other.txt", "other\n")
+        git(self.repo, "add", "other.txt")
+        git(self.repo, "commit", "-q", "-m", "other")
+        git(self.repo, "checkout", "-q", "main")
+        result = self.check("--pre-push", PRE_COMMIT_LOCAL_BRANCH="refs/heads/other")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("Pushing a ref other than HEAD", result.stdout)
 
     def test_a_secret_in_the_first_commit_of_a_branch_fails(self) -> None:
         git(self.repo, "config", "log.showRoot", "false")
