@@ -43,20 +43,22 @@ install() {
   "$(gitleaks_bin)" version
 }
 
-# gitleaks over the commits in --log-opts, with only the rule, file, line and commit of each finding shown, never the
-# matched text. Its config and ignore file are the ones tracked in commit $1 (else gitleaks' defaults): never a working
-# tree file or an environment variable, which could silence a finding without being committed. A scan gitleaks could
-# not run fails closed: it logs the error and exits 0 when its git log fails.
+# gitleaks over the commits named by $2 (git log arguments), with only the rule, file, line and commit of each finding
+# shown, never the matched text. Its config and ignore file are the ones tracked in commit $1 (else gitleaks' defaults):
+# never a working-tree file, a file in git's directory or an environment variable, which could silence a finding
+# without being committed. gitleaks reads a .gitleaksignore in the directory it scans, so it scans a temporary
+# directory holding only that file, with GIT_DIR naming the repository. git log is pinned against config and
+# attributes that would hide a diff from it (color, root commits, prefixes, -diff, textconv). Merges show only what
+# the merge itself changed (remerge), so content merged in from elsewhere is judged where it was committed. A scan
+# gitleaks could not run fails closed: it logs the error and exits 0 when its git log fails.
 leaks() {
-  local ref=$1 out rc=0 cfg
-  shift
+  local ref=$1 commits=$2 out rc=0 cfg
   cfg="$(mktemp -d)"
   git show "$ref:.gitleaks.toml" > "$cfg/gitleaks.toml" 2>/dev/null || printf '[extend]\nuseDefault = true\n' > "$cfg/gitleaks.toml"
   git show "$ref:.gitleaksignore" > "$cfg/.gitleaksignore" 2>/dev/null || : > "$cfg/.gitleaksignore"
-  # The source is git's own directory: gitleaks reads a .gitleaksignore in the directory it scans, whatever
-  # --gitleaks-ignore-path says.
-  out="$(env -u GITLEAKS_CONFIG -u GITLEAKS_CONFIG_TOML "$GITLEAKS" git "$COMMON" "$@" --config "$cfg/gitleaks.toml" \
-    --gitleaks-ignore-path "$cfg" --redact -v --no-color --no-banner --log-level error 2>&1)" || rc=$?
+  out="$(env -u GITLEAKS_CONFIG -u GITLEAKS_CONFIG_TOML GIT_DIR="$COMMON" "$GITLEAKS" git "$cfg" \
+    --log-opts="--no-color --root --text --no-textconv --no-ext-diff --src-prefix=a/ --dst-prefix=b/ --diff-merges=remerge $commits" \
+    --config "$cfg/gitleaks.toml" --gitleaks-ignore-path "$cfg" --redact -v --no-color --no-banner --log-level error 2>&1)" || rc=$?
   rm -rf "$cfg"
   if printf '%s\n' "$out" | grep -qE '^[^ ]+ (ERR|FTL) ' || { [ "$rc" -ne 0 ] && ! printf '%s\n' "$out" | grep -q '^RuleID:'; }; then
     printf '%s\n' "$out" | grep -vE '^(Secret|Match|Fingerprint):'
@@ -85,13 +87,14 @@ if [ "${1:-}" = "--pre-push" ]; then
   step "pushed commits: baselines, suppressions, lint config"
   python3 -I "$L/baseline_guard.py" --pre-push
   step "secrets in the pushed commits (gitleaks)"
-  leaks "$PUSHED" --log-opts="$PUSHED --not --remotes --diff-merges=first-parent" \
+  leaks "$PUSHED" "$PUSHED --not --remotes" \
     || fail "gitleaks found a secret in a pushed commit. Rewrite that commit locally before pushing." "hooks"
   if [ "$PUSHED" != "$(git rev-parse HEAD)" ]; then
     echo "Pushing a ref other than HEAD: the commits were re-checked above; run ./scripts/check on that branch."
     exit 0
   fi
-  git diff --quiet HEAD -- || fail "Uncommitted changes: commit or stash them so the check sees exactly what you push." "hooks"
+  { git diff --quiet HEAD -- && [ -z "$(git ls-files --others --exclude-standard)" ]; } \
+    || fail "Uncommitted changes or untracked files: commit, stash or ignore them so the check sees exactly what you push." "hooks"
 else
   # The index as a commit: git commit's own index when the hook runs (git sets GIT_INDEX_FILE for it), else .git/index.
   # Run by hand, the check judges only what is staged, so it refuses work that is not.
@@ -102,17 +105,16 @@ else
   unset GIT_INDEX_FILE
   export GIT_AUTHOR_NAME=scripts/check GIT_AUTHOR_EMAIL=check@localhost  # the snapshot needs no real identity
   export GIT_COMMITTER_NAME=scripts/check GIT_COMMITTER_EMAIL=check@localhost
-  if head="$(git rev-parse -q --verify HEAD)"; then
-    snapshot="$(git commit-tree "$tree" -p "$head" -m "scripts/check snapshot of the index")"
-    range="$head..$snapshot"
-  else
-    snapshot="$(git commit-tree "$tree" -m "scripts/check snapshot of the index")"
-    range="$snapshot"
-  fi
+  # The snapshot has the parents the commit will have: HEAD (none on an unborn branch) and, mid-merge, MERGE_HEAD's.
+  parents=()
+  for parent in $(git rev-parse -q --verify HEAD) $(cat "$(git rev-parse --git-path MERGE_HEAD)" 2>/dev/null); do
+    parents+=(-p "$parent")
+  done
+  snapshot="$(git commit-tree "$tree" "${parents[@]}" -m "scripts/check snapshot of the index")"
   step "baselines only shrink, suppressions carry a reason and expiry, lint config unchanged (staged vs HEAD)"
   python3 -I "$L/baseline_guard.py" --base HEAD --head "$snapshot"
   step "secrets in the staged changes (gitleaks)"
-  leaks "$snapshot" --log-opts="$range" \
+  leaks "$snapshot" "-1 $snapshot" \
     || fail "gitleaks found a secret in the staged changes. Unstage it and keep it out of git." "hooks"
   step "the rest runs on the staged tree, in a temporary worktree"
   WT="$(mktemp -d)/tree"

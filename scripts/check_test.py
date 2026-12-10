@@ -28,6 +28,16 @@ def run(cwd: Path, *args: str, **env: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(list(args), cwd=cwd, env={**clean, **env}, capture_output=True, text=True, check=False)
 
 
+def pinned_gitleaks_on_path() -> str | None:
+    found = shutil.which("gitleaks")
+    if found and subprocess.run([found, "version"], capture_output=True, text=True, check=False).stdout.strip() == "8.30.1":
+        return str(Path(found).resolve())
+    return None
+
+
+PATH_GITLEAKS = pinned_gitleaks_on_path()
+
+
 def git(cwd: Path, *args: str) -> str:
     result = run(cwd, "git", *args)
     if result.returncode != 0:
@@ -70,6 +80,9 @@ class Repo(unittest.TestCase):
         common = Path(git(ROOT, "rev-parse", "--path-format=absolute", "--git-common-dir"))
         if (common / "lintel-tools").is_dir():
             (self.repo / ".git" / "lintel-tools").symlink_to(common / "lintel-tools")
+        elif PATH_GITLEAKS:  # pinned gitleaks only on PATH: link it where the gate looks once a test hides PATH's copy
+            (self.repo / ".git" / "lintel-tools" / "gitleaks-8.30.1").mkdir(parents=True)
+            (self.repo / ".git" / "lintel-tools" / "gitleaks-8.30.1" / "gitleaks").symlink_to(PATH_GITLEAKS)
         for hook in ("pre-commit", "pre-push"):  # what `uvx pre-commit install` writes names pre-commit; not executable,
             (self.repo / ".git" / "hooks" / hook).write_text("# pre-commit stand-in\n")  # so git skips it here
 
@@ -182,18 +195,79 @@ class Gate(Repo):
         self.assertFails(result, "gitleaks found a secret in a pushed commit", "settings.env")
         self.assertNotIn(FAKE_KEY, result.stdout + result.stderr)
 
-    def fake_gitleaks(self, version: str, status: int = 0) -> dict[str, str]:
-        """A gitleaks on PATH that reports `version`, and scans by printing the error gitleaks prints when git log
-        fails, then exiting with `status` (gitleaks itself exits 0 there)."""
+    def stage_secret(self) -> None:
+        self.write("settings.env", f"AWS_ACCESS_KEY_ID={FAKE_KEY}\n")
+        git(self.repo, "add", "settings.env")
+
+    def push(self) -> subprocess.CompletedProcess[str]:
+        return self.check("--pre-push", PRE_COMMIT_FROM_REF="0" * 40, PRE_COMMIT_TO_REF=git(self.repo, "rev-parse", "HEAD"))
+
+    def test_git_settings_cannot_hide_a_secret_from_gitleaks(self) -> None:
+        for key, value in (("color.ui", "always"), ("log.showRoot", "false"), ("diff.noprefix", "true")):
+            git(self.repo, "config", key, value)
+        (self.repo / ".git" / "info" / "attributes").write_text("* -diff\n")
+        (self.repo / ".git" / ".gitleaksignore").write_text("settings.env:aws-access-token:1\n")
+        self.write(".gitattributes", "*.env -diff\n")
+        git(self.repo, "add", ".gitattributes")
+        self.stage_secret()
+        self.assertFails(self.check(), "gitleaks found a secret in the staged changes", "settings.env")
+        git(self.repo, "commit", "-q", "-m", "a commit the hooks never saw")
+        self.assertFails(self.push(), "gitleaks found a secret in a pushed commit", "settings.env")
+
+    def test_a_secret_in_the_first_commit_of_a_branch_fails(self) -> None:
+        git(self.repo, "config", "log.showRoot", "false")
+        git(self.repo, "checkout", "-q", "--orphan", "fresh")
+        self.stage_secret()
+        self.assertFails(self.check(), "gitleaks found a secret in the staged changes", "settings.env")
+
+    def test_a_secret_already_on_the_remote_does_not_fail_a_merge_of_it(self) -> None:
+        start = git(self.repo, "rev-parse", "HEAD")
+        self.stage_secret()
+        git(self.repo, "commit", "-q", "-m", "an old secret, already pushed")
+        git(self.repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+        git(self.repo, "checkout", "-q", "-b", "feature", start)
+        self.write("feature.txt", "feature\n")
+        git(self.repo, "add", "feature.txt")
+        git(self.repo, "commit", "-q", "-m", "feature")
+        git(self.repo, "merge", "-q", "--no-commit", "origin/main")
+        self.assertPasses(self.check())
+        git(self.repo, "commit", "-q", "-m", "merge main")
+        self.assertPasses(self.push())
+
+    def test_the_gitleaks_settings_the_commit_tracks_are_honored(self) -> None:
+        self.write(".gitleaks.toml", ALLOW)
+        git(self.repo, "add", ".gitleaks.toml")
+        self.stage_secret()
+        self.assertPasses(self.check(LINTEL_OWNER="1"))
+        git(self.repo, "rm", "-q", "--cached", ".gitleaks.toml")
+        (self.repo / ".gitleaks.toml").unlink()
+        self.write(".gitleaksignore", "settings.env:aws-access-token:1\n")
+        git(self.repo, "add", ".gitleaksignore")
+        self.assertPasses(self.check(LINTEL_OWNER="1"))
+
+    def test_a_push_with_uncommitted_changes_is_refused(self) -> None:
+        self.write("AGENTS.md", (self.repo / "AGENTS.md").read_text() + "\nmore\n")
+        self.assertFails(self.push(), "Uncommitted changes")
+
+    def test_a_push_with_untracked_files_is_refused(self) -> None:
+        self.write("notes.py", "x = 1\n")
+        self.assertFails(self.push(), "Uncommitted changes")
+
+    def fake_gitleaks(self, version: str, status: int = 0, say: str = "12:00PM ERR [git] fatal: bad revision") -> dict[str, str]:
+        """A gitleaks on PATH that reports `version`, and scans by printing `say` (by default the error gitleaks prints
+        when git log fails), then exiting with `status` (gitleaks itself exits 0 there)."""
         bin_dir = self.repo.parent / "bin"
         bin_dir.mkdir(exist_ok=True)
-        script = f'#!/bin/sh\n[ "$1" = version ] && {{ echo {version}; exit 0; }}\necho "12:00PM ERR [git] fatal: bad revision"\nexit {status}\n'
+        script = f'#!/bin/sh\n[ "$1" = version ] && {{ echo {version}; exit 0; }}\necho "{say}"\nexit {status}\n'
         (bin_dir / "gitleaks").write_text(script)
         (bin_dir / "gitleaks").chmod(0o755)
         return {"PATH": f"{bin_dir}:{os.environ['PATH']}"}
 
     def test_a_scan_gitleaks_could_not_run_fails_closed(self) -> None:
         self.assertFails(self.check(**self.fake_gitleaks("8.30.1")), "gitleaks could not scan", "bad revision")
+
+    def test_a_gitleaks_failure_with_no_finding_fails_closed(self) -> None:
+        self.assertFails(self.check(**self.fake_gitleaks("8.30.1", status=2, say="")), "gitleaks could not scan (exit 2)")
 
     def test_only_the_pinned_gitleaks_version_is_taken_from_path(self) -> None:
         self.assertPasses(self.check(**self.fake_gitleaks("8.30.10", status=1)))

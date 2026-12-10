@@ -12,7 +12,8 @@ the pinned gitleaks. The commit hook runs `./scripts/check` on what you are comm
 temporary worktree, so unstaged edits and untracked files neither fail nor pass it. Run by hand, it judges the staged
 index too, so it first asks you to stage your work (`git add -A`). The push hook runs `./scripts/check --pre-push`,
 which also re-checks each pushed commit that no remote has yet, so a commit made with `--no-verify` is still caught.
-gitleaks scans the staged diff at commit and the pushed commits at push (merge commits too), with the `.gitleaks.toml`
+It refuses uncommitted changes and untracked files when the pushed branch is checked out. gitleaks scans the staged
+diff at commit and the pushed commits at push (of a merge, what the merge itself changed), with the `.gitleaks.toml`
 and `.gitleaksignore` of the commit it judges, never working-tree copies or `GITLEAKS_CONFIG`, and prints only the
 rule, file, line and commit of a finding, never the secret. pre-commit hands the push hook one ref, so push one branch
 at a time. `./scripts/check` fails when the hooks or gitleaks are not installed. Its own tests: `python3 -I
@@ -28,5 +29,6 @@ or `.claude/` changes without the owner. The owner approves with `LINTEL_OWNER=1
 and adoption in an older repo: [lintel baselines](https://github.com/bishalu/lintel/blob/v0.2.3/python/README.md#baselines).
 
 ## Upgrading lintel
-`git -C .lint-config fetch --tags && git -C .lint-config checkout <tag> && npm install`, run `./scripts/check`, then
-the owner commits with `LINTEL_OWNER=1`. The submodule is the one pin: npm reads lintel from it (`file:.lint-config`).
+`git -C .lint-config fetch --tags && git -C .lint-config checkout <tag> && npm install && git add .lint-config
+package-lock.json`, then the owner runs `LINTEL_OWNER=1 ./scripts/check` and commits with `LINTEL_OWNER=1`. The
+submodule is the one pin: npm reads lintel from it (`file:.lint-config`).
