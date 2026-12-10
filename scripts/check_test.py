@@ -228,6 +228,34 @@ class Gate(Repo):
                 git(self.repo, "commit", "-q", "-m", "a commit the hooks never saw")
                 self.assertFails(self.push(), "gitleaks found a secret in a pushed commit", "settings.env")
 
+    def test_a_replace_ref_cannot_hide_a_secret(self) -> None:
+        self.stage_secret()
+        secret = git(self.repo, "rev-parse", ":settings.env")
+        (self.repo.parent / "clean.txt").write_text("nothing here\n")
+        clean = git(self.repo, "hash-object", "-w", str(self.repo.parent / "clean.txt"))
+        git(self.repo, "replace", secret, clean)
+        self.assertFails(self.check(), "gitleaks found a secret in the staged changes", "settings.env")
+        git(self.repo, "commit", "-q", "-m", "a commit the hooks never saw")
+        self.assertFails(self.push(), "gitleaks found a secret in a pushed commit", "settings.env")
+
+    def test_an_old_octopus_merge_does_not_fail_later_commits(self) -> None:
+        for branch in ("b1", "b2"):
+            git(self.repo, "checkout", "-q", "-b", branch, "main")
+            self.write(f"{branch}.txt", f"{branch}\n")
+            git(self.repo, "add", f"{branch}.txt")
+            if branch == "b1":
+                self.stage_secret()
+            git(self.repo, "commit", "-q", "-m", branch)
+        git(self.repo, "checkout", "-q", "main")
+        self.write("main.txt", "main\n")
+        git(self.repo, "add", "main.txt")
+        git(self.repo, "commit", "-q", "-m", "main")
+        git(self.repo, "merge", "-q", "-m", "an octopus, long since pushed", "b1", "b2")
+        git(self.repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+        self.write("later.txt", "later\n")
+        git(self.repo, "add", "later.txt")
+        self.assertPasses(self.check())
+
     def test_renaming_an_allowed_file_does_not_hide_its_secret(self) -> None:
         self.write(".gitleaks.toml", ALLOW)
         git(self.repo, "add", ".gitleaks.toml")
@@ -276,8 +304,11 @@ class Gate(Repo):
         self.assertFails(self.check(), "The .lint-config checkout differs from the staged pin")
 
     def test_without_the_pinned_gitleaks_the_check_fails(self) -> None:
-        (self.repo / ".git" / "lintel-tools").unlink(missing_ok=True)
-        shutil.rmtree(self.repo / ".git" / "lintel-tools", ignore_errors=True)
+        tools = self.repo / ".git" / "lintel-tools"
+        if tools.is_symlink():
+            tools.unlink()
+        else:
+            shutil.rmtree(tools, ignore_errors=True)
         result = self.check(**self.fake_gitleaks("8.30.10"))
         self.assertFails(result, "gitleaks 8.30.1 is not installed", "Run: ./scripts/check --install")
 

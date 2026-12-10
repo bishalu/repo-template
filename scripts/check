@@ -6,6 +6,7 @@
 #   ./scripts/check --install    install the pinned gitleaks (once per clone; needs network). Hooks: uvx pre-commit install
 set -euo pipefail
 unset GIT_DIR GIT_WORK_TREE GIT_PREFIX
+export GIT_NO_REPLACE_OBJECTS=1  # a replace ref would show git log, gitleaks and lintel other content than is pushed
 ROOT="$(git rev-parse --show-toplevel)"
 cd "$ROOT"
 COMMON="$(git rev-parse --path-format=absolute --git-common-dir)"
@@ -109,7 +110,7 @@ else
   # The index as a commit: git commit's own index when the hook runs (git sets GIT_INDEX_FILE for it), else .git/index.
   # Run by hand, the check judges only what is staged, so it refuses work that is not.
   if [ -z "${GIT_INDEX_FILE:-}" ] && { ! git diff --quiet -- || [ -n "$(git ls-files --others --exclude-standard)" ]; }; then
-    fail "Unstaged or untracked changes: stage them (git add -A) so the check sees what you will commit." "hooks"
+    fail "Unstaged or untracked changes: stage what you will commit (git add <paths>) and stash or ignore the rest, so the check sees what you will commit." "hooks"
   fi
   # lintel runs from the .lint-config checkout, so it must be exactly the commit the index pins.
   git diff --quiet --ignore-submodules=untracked -- .lint-config \
@@ -127,7 +128,7 @@ else
   step "baselines only shrink, suppressions carry a reason and expiry, lint config unchanged (staged vs HEAD)"
   python3 -I "$L/baseline_guard.py" --base HEAD --head "$snapshot"
   step "secrets in the staged changes (gitleaks)"
-  leaks "$snapshot" "-1 $snapshot" \
+  leaks "$snapshot" "--no-walk $snapshot" \
     || fail "gitleaks found a secret in the staged changes. Unstage it and keep it out of git." "hooks"
   step "the rest runs on the staged tree, in a temporary worktree"
   WT="$(mktemp -d)/tree"
