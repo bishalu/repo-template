@@ -1,12 +1,97 @@
 #!/usr/bin/env bash
 # The one gate. The pre-commit hook runs it, the pre-push hook runs it with --pre-push, and agents run it before
 # saying "done". Each stack's half runs only if that stack is present, so a single-stack repo deletes the other half.
+# The commit tier checks what will be committed: the staged index, in a temporary worktree, so unstaged edits and
+# untracked files neither fail nor pass it.
+#   ./scripts/check --install    install the pinned gitleaks (once per clone; needs network). Hooks: uvx pre-commit install
 set -euo pipefail
-cd "$(git rev-parse --show-toplevel)"
+unset GIT_DIR GIT_WORK_TREE GIT_PREFIX
+export GIT_NO_REPLACE_OBJECTS=1  # a replace ref would show git log, gitleaks and lintel other content than is pushed
+ROOT="$(git rev-parse --show-toplevel)"
+cd "$ROOT"
+COMMON="$(git rev-parse --path-format=absolute --git-common-dir)"
+GITLEAKS_VERSION=8.30.1
+GITLEAKS_SHA256=551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+TOOLS="$COMMON/lintel-tools"
+ZERO=0000000000000000000000000000000000000000
 
 step() { printf '\n== %s\n' "$*"; }
 fail() { printf '%s\nSee docs/rules/README.md#%s\n' "$1" "$2"; exit 1; }
-L=.lint-config/python
+L="$ROOT/.lint-config/python"
+
+# gitleaks: the pinned version on PATH, else the checksum-verified copy ./scripts/check --install put in git's common dir.
+gitleaks_bin() {
+  if command -v gitleaks >/dev/null && [ "$(gitleaks version 2>/dev/null)" = "$GITLEAKS_VERSION" ]; then
+    command -v gitleaks
+  elif [ -x "$TOOLS/gitleaks-$GITLEAKS_VERSION/gitleaks" ]; then
+    echo "$TOOLS/gitleaks-$GITLEAKS_VERSION/gitleaks"
+  else
+    return 1
+  fi
+}
+
+install() {
+  if ! gitleaks_bin >/dev/null; then
+    case "$(uname -s)-$(uname -m)" in
+      Linux-x86_64) asset="gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" ;;
+      *) fail "No pinned gitleaks download for $(uname -s)-$(uname -m). Install gitleaks $GITLEAKS_VERSION on PATH." "hooks" ;;
+    esac
+    dir="$TOOLS/gitleaks-$GITLEAKS_VERSION"; mkdir -p "$dir"
+    curl -fsSL -o "$dir/$asset" "https://github.com/gitleaks/gitleaks/releases/download/v$GITLEAKS_VERSION/$asset"
+    echo "$GITLEAKS_SHA256  $dir/$asset" | sha256sum -c --quiet - || { rm -f "$dir/$asset"; fail "gitleaks download failed its checksum" "hooks"; }
+    tar -xzf "$dir/$asset" -C "$dir" gitleaks && rm -f "$dir/$asset"
+  fi
+  "$(gitleaks_bin)" version
+}
+
+# gitleaks over the commits named by $2 (git log arguments), with only the rule, file, line and commit of each finding
+# shown, never the matched text. Its config and ignore file are the ones tracked in commit $1 (else gitleaks' defaults):
+# never a working-tree file, a file in git's directory or an environment variable, which could silence a finding
+# without being committed. gitleaks reads a .gitleaksignore in the directory it scans, so it scans a temporary
+# directory holding only that file, with GIT_DIR naming the repository. git log is pinned against config and
+# attributes that would hide a diff from it (color, root commits, prefixes, -diff, textconv, external diff, renames).
+# A merge shows only what the merge itself changed (remerge), so content merged in from elsewhere is judged where it
+# was committed; remerge shows nothing for an octopus merge, so those are also scanned against their first parent.
+# A scan gitleaks could not run fails closed: it logs the error and exits 0 when its git log fails.
+LOG_PIN="--no-color --root --text --no-textconv --no-ext-diff --src-prefix=a/ --dst-prefix=b/ --no-renames"
+gitleaks_scan() {  # from the temporary directory, so nothing gitleaks resolves by relative path reaches the work tree
+  (cd "$1" && env -u GITLEAKS_CONFIG -u GITLEAKS_CONFIG_TOML GIT_DIR="$COMMON" "$GITLEAKS" git . --log-opts="$LOG_PIN $2" \
+    --config "$1/gitleaks.toml" --gitleaks-ignore-path "$1" --redact -v --no-color --no-banner --log-level error 2>&1)
+}
+leaks() {
+  local ref=$1 commits=$2 out more rc=0 more_rc cfg
+  local -a range
+  read -ra range <<< "$commits"
+  cfg="$(mktemp -d)"
+  git show "$ref:.gitleaks.toml" > "$cfg/gitleaks.toml" 2>/dev/null || printf '[extend]\nuseDefault = true\n' > "$cfg/gitleaks.toml"
+  git show "$ref:.gitleaksignore" > "$cfg/.gitleaksignore" 2>/dev/null || : > "$cfg/.gitleaksignore"
+  # An [extend] path would load a file the commit need not hold (an ignored local file, or one outside the repo).
+  # gitleaks reads keys case-insensitively, and a dotted key is a table: compare flattened, lowercased keys.
+  python3 -I -c '
+import sys, tomllib
+def keys(table, prefix=""):
+    for key, value in table.items():
+        key = (prefix + "." + key if prefix else key).lower()
+        yield key
+        if isinstance(value, dict):
+            yield from keys(value, key)
+sys.exit("extend.path" in set(keys(tomllib.load(open(sys.argv[1], "rb")))))' "$cfg/gitleaks.toml" 2>/dev/null \
+    || fail "The committed .gitleaks.toml is not valid TOML or extends a file by path: inline that file's rules." "hooks"
+  out="$(gitleaks_scan "$cfg" "--diff-merges=remerge $commits")" || rc=$?
+  if [ -n "$(git rev-list --min-parents=3 "${range[@]}")" ]; then
+    more="$(gitleaks_scan "$cfg" "--diff-merges=first-parent --min-parents=3 $commits")" || { more_rc=$?; [ "$rc" -ne 0 ] || rc=$more_rc; }
+    out="$out"$'\n'"$more"
+  fi
+  rm -rf "$cfg"
+  if grep -qE '^[^ ]+ (ERR|FTL) ' <<< "$out" || { [ "$rc" -ne 0 ] && ! grep -q '^RuleID:' <<< "$out"; }; then
+    grep -vE '^(Secret|Match|Fingerprint):' <<< "$out"
+    fail "gitleaks could not scan (exit $rc), so secrets were not checked: fix the error above." "hooks"
+  fi
+  grep -E '^(RuleID|File|Line|Commit):' <<< "$out" || true
+  return "$rc"
+}
+
+if [ "${1:-}" = "--install" ]; then install; exit 0; fi
 
 [ -f "$L/baseline_guard.py" ] || fail "lintel is missing. Run: git submodule update --init" "upgrading-lintel"
 
@@ -16,18 +101,69 @@ for hook in pre-commit pre-push; do
   grep -qs "pre-commit" "$(git rev-parse --git-path "hooks/$hook")" \
     || fail "The $hook hook is not installed, so nothing stops a bad commit or push. Run: uvx pre-commit install" "hooks"
 done
+GITLEAKS="$(gitleaks_bin)" || fail "gitleaks $GITLEAKS_VERSION is not installed, so secrets are not checked. Run: ./scripts/check --install" "hooks"
 
 if [ "${1:-}" = "--pre-push" ]; then
+  # pre-commit names the pushed ref as PRE_COMMIT_TO_REF, or only as PRE_COMMIT_LOCAL_BRANCH when it pushes a root
+  # commit ("all files"); HEAD only for a run by hand.
+  PUSHED="$(git rev-parse --verify "${PRE_COMMIT_TO_REF:-${PRE_COMMIT_LOCAL_BRANCH:-HEAD}}^{commit}")"
   step "pushed commits: baselines, suppressions, lint config"
+  # lintel runs from the .lint-config checkout, so it must be exactly the commit the pushed tree pins, and unedited.
+  if pin="$(git rev-parse -q --verify "$PUSHED:.lint-config")"; then
+    { [ "$(git -C .lint-config rev-parse HEAD 2>/dev/null)" = "$pin" ] && git -C .lint-config diff --quiet HEAD --; } \
+      || fail "The .lint-config checkout differs from the pushed pin (another commit, or uncommitted lintel edits). Run: git submodule update." "upgrading-lintel"
+  fi
   python3 -I "$L/baseline_guard.py" --pre-push
-  if [ "$(git rev-parse "${PRE_COMMIT_TO_REF:-HEAD}")" != "$(git rev-parse HEAD)" ]; then
+  step "secrets in the pushed commits (gitleaks)"
+  leaks "$PUSHED" "$PUSHED --not --remotes" \
+    || fail "gitleaks found a secret in a pushed commit. Rewrite that commit locally before pushing." "hooks"
+  if [ "$PUSHED" != "$(git rev-parse HEAD)" ]; then
     echo "Pushing a ref other than HEAD: the commits were re-checked above; run ./scripts/check on that branch."
     exit 0
   fi
-  git diff --quiet HEAD -- || fail "Uncommitted changes: commit or stash them so the check sees exactly what you push." "hooks"
+  { git diff --quiet --ignore-submodules=untracked HEAD -- && [ -z "$(git ls-files --others --exclude-standard)" ]; } \
+    || fail "Uncommitted changes or untracked files: commit, stash or ignore them so the check sees exactly what you push." "hooks"
 else
-  step "baselines only shrink, suppressions carry a reason and expiry, lint config unchanged (vs HEAD)"
-  python3 -I "$L/baseline_guard.py"
+  # The index as a commit: git commit's own index when the hook runs (git sets GIT_INDEX_FILE for it), else .git/index.
+  # Run by hand, the check judges only what is staged, so it refuses work that is not.
+  if [ -z "${GIT_INDEX_FILE:-}" ] && { ! git diff --quiet --ignore-submodules=untracked -- || [ -n "$(git ls-files --others --exclude-standard)" ]; }; then
+    fail "Unstaged or untracked changes: stage what you will commit (git add <paths>) and stash or ignore the rest, so the check sees what you will commit." "hooks"
+  fi
+  # lintel runs from the .lint-config checkout, so it must be exactly the commit the index pins.
+  git diff --quiet --ignore-submodules=untracked -- .lint-config \
+    || fail "The .lint-config checkout differs from the staged pin (another commit, or uncommitted lintel edits). Run: git submodule update, or stage the new pin." "upgrading-lintel"
+  tree="$(git write-tree)"
+  unset GIT_INDEX_FILE
+  export GIT_AUTHOR_NAME=scripts/check GIT_AUTHOR_EMAIL=check@localhost  # the snapshot needs no real identity
+  export GIT_COMMITTER_NAME=scripts/check GIT_COMMITTER_EMAIL=check@localhost
+  # The snapshot has the parents the commit will have: HEAD (none on an unborn branch) and, mid-merge, MERGE_HEAD's.
+  parents=()
+  for parent in $(git rev-parse -q --verify HEAD) $(cat "$(git rev-parse --git-path MERGE_HEAD)" 2>/dev/null); do
+    parents+=(-p "$parent")
+  done
+  snapshot="$(git commit-tree "$tree" "${parents[@]}" -m "scripts/check snapshot of the index")"
+  step "baselines only shrink, suppressions carry a reason and expiry, lint config unchanged (staged vs HEAD)"
+  python3 -I "$L/baseline_guard.py" --base HEAD --head "$snapshot"
+  step "secrets in the staged changes (gitleaks)"
+  leaks "$snapshot" "--no-walk $snapshot" \
+    || fail "gitleaks found a secret in the staged changes. Unstage it and keep it out of git." "hooks"
+  step "the rest runs on the staged tree, in a temporary worktree"
+  WT="$(mktemp -d)/tree"
+  trap 'git -C "$ROOT" worktree remove --force "$WT" >/dev/null 2>&1 || true; rm -rf "$(dirname "$WT")"' EXIT
+  git worktree add -q --detach "$WT" "$snapshot"
+  rmdir "$WT/.lint-config" 2>/dev/null || rm -rf "$WT/.lint-config"
+  ln -s "$ROOT/.lint-config" "$WT/.lint-config"
+  if [ -e "$ROOT/node_modules" ]; then ln -s "$ROOT/node_modules" "$WT/node_modules"; fi
+  cd "$WT"
+fi
+
+# uv: the worktree gets its own .venv from the staged uv.lock (uv links it from its cache), so the tests import the
+# staged src. Linking this checkout's .venv would import the working tree's src through its editable install.
+UV=(uv run --locked)  # never relock: a pyproject.toml that uv.lock does not match fails
+if [ "$PWD" != "$ROOT" ] && [ -f pyproject.toml ]; then
+  step "Python environment for the staged tree (uv sync --locked)"
+  uv sync --locked -q  # --locked: a staged pyproject.toml that the staged uv.lock does not match fails, as at push
+  UV=(uv run --frozen)
 fi
 
 step "docs: links resolve, CLAUDE.md imports AGENTS.md, AGENTS.md is a map"
@@ -53,10 +189,15 @@ if [ -f package.json ]; then
 fi
 
 if [ -f pyproject.toml ]; then
-  step "ruff (lintel base; baseline: noqa + RUF100)"; uv run ruff check .
-  step "types (pyright strict)";            uv run pyright
-  step "boundaries (import-linter)";        uv run lint-imports
-  step "dead code (vulture)";               uv run vulture src tests --min-confidence 80
-  step "tests (pytest)";                    uv run pytest -q
+  step "ruff (lintel base; baseline: noqa + RUF100)"; "${UV[@]}" ruff check .
+  step "types (pyright strict)";            "${UV[@]}" pyright
+  step "boundaries (import-linter)";        "${UV[@]}" lint-imports
+  step "dead code (vulture)";               "${UV[@]}" vulture src tests --min-confidence 80
+  step "tests (pytest)";                    "${UV[@]}" pytest -q
+fi
+
+if [ "${1:-}" = "--pre-push" ] && [ -f scripts/check_test.py ]; then
+  step "gate tests (the commit tier checks the staged index; gitleaks runs at commit and push)"
+  python3 -I scripts/check_test.py
 fi
 printf '\nAll checks passed.\n'

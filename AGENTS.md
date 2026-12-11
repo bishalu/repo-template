@@ -5,8 +5,8 @@ Map of this repo. Rules live in checks, not here: if `./scripts/check` passes, t
 ## Commands
 | Do | Run |
 |---|---|
-| Set up | `git submodule update --init && npm install && uv sync && uvx pre-commit install` |
-| **Before saying "done"** | `./scripts/check` (the pre-commit and pre-push hooks run the same) |
+| Set up | `git submodule update --init && npm install && uv sync && uvx pre-commit install && ./scripts/check --install` |
+| **Before saying "done"** | `git add <your files> && ./scripts/check` (it checks the staged index; the hooks run the same) |
 | Run the service | `APP_API_BASE_URL=... APP_DATA_ROOT=... uv run python -m repo_template.app.main <id>` |
 | Run the web entry | `API_BASE_URL=... npm run start:web -- <id>` |
 | Python tests only | `uv run pytest -q` |
