@@ -71,6 +71,7 @@ class Repo(unittest.TestCase):
 
     def setUp(self) -> None:
         self.repo = Path(tempfile.mkdtemp(dir=self.tmp)) / "repo"
+        self.addCleanup(shutil.rmtree, self.repo.parent, True)  # each clone goes as soon as its test ends
         git(self.tmp, "clone", "-q", str(self.base), str(self.repo))
         git(self.repo, "config", "user.email", "t@t")
         git(self.repo, "config", "user.name", "t")
@@ -257,13 +258,17 @@ class Gate(Repo):
         self.assertPasses(self.check())
 
     def test_a_tracked_config_cannot_extend_a_file_by_path(self) -> None:
-        self.write(".gitleaks.local.toml", ALLOW)
-        self.write(".gitleaks.toml", '[extend]\npath = ".gitleaks.local.toml"\n')
-        git(self.repo, "add", ".gitleaks.toml")
-        self.stage_secret()
-        self.assertFails(self.check(LINTEL_OWNER="1"), "extends a file by path")
-        git(self.repo, "commit", "-q", "-m", "a commit the hooks never saw")
-        self.assertFails(self.push(), "extends a file by path")
+        for spelling in ('[extend]\npath = "{}"\n', '[Extend]\nPath = "{}"\n', '"extend.path" = "{}"\n',
+                         'extend.PATH = "{}"\n'):
+            with self.subTest(spelling):
+                self.setUp()
+                self.write(".gitleaks.local.toml", ALLOW)
+                self.write(".gitleaks.toml", spelling.format(".gitleaks.local.toml"))
+                git(self.repo, "add", ".gitleaks.toml")
+                self.stage_secret()
+                self.assertFails(self.check(LINTEL_OWNER="1"), "extends a file by path")
+                git(self.repo, "commit", "-q", "-m", "a commit the hooks never saw")
+                self.assertFails(self.push(), "extends a file by path")
 
     def test_renaming_an_allowed_file_does_not_hide_its_secret(self) -> None:
         self.write(".gitleaks.toml", ALLOW)
@@ -311,6 +316,8 @@ class Gate(Repo):
         with (self.repo / ".lint-config" / rule).open("a") as edited:
             edited.write("\nweakened\n")
         self.assertFails(self.check(), "The .lint-config checkout differs from the staged pin")
+        git(self.repo, "config", "diff.ignoreSubmodules", "all")
+        self.assertFails(self.push(), "The .lint-config checkout differs from the pushed pin")
 
     def test_without_the_pinned_gitleaks_the_check_fails(self) -> None:
         tools = self.repo / ".git" / "lintel-tools"
@@ -320,6 +327,17 @@ class Gate(Repo):
             shutil.rmtree(tools, ignore_errors=True)
         result = self.check(**self.fake_gitleaks("8.30.10"))
         self.assertFails(result, "gitleaks 8.30.1 is not installed", "Run: ./scripts/check --install")
+
+    def test_the_hooks_must_be_installed_and_not_redirected(self) -> None:
+        (self.repo / ".git" / "hooks" / "pre-push").unlink()
+        self.assertFails(self.check(), "The pre-push hook is not installed")
+        self.setUp()
+        git(self.repo, "config", "core.hooksPath", "elsewhere")
+        self.assertFails(self.check(), "core.hooksPath is set")
+
+    def test_a_clean_first_commit_of_a_branch_passes(self) -> None:
+        git(self.repo, "checkout", "-q", "--orphan", "fresh")
+        self.assertPasses(self.check())
 
     def test_a_push_run_by_hand_checks_head(self) -> None:
         self.assertPasses(self.check("--pre-push"))
@@ -432,6 +450,14 @@ class StagedPython(Repo):
         self.probe(2)
         self.assertFails(self.check(), "test_staged_value")
 
+    def test_a_pushed_pyproject_must_match_the_lock(self) -> None:
+        pyproject = (self.repo / "pyproject.toml").read_text()
+        self.write("pyproject.toml", pyproject.replace(', "httpx>=0.28"', ""))
+        git(self.repo, "commit", "-q", "-am", "a stale lock the hooks never saw")
+        result = self.check("--pre-push", PRE_COMMIT_FROM_REF="0" * 40, PRE_COMMIT_TO_REF=git(self.repo, "rev-parse", "HEAD"))
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertEqual(git(self.repo, "status", "--porcelain"), "")  # and the lock was not rewritten
+
     def test_a_staged_pyproject_must_match_the_staged_lock(self) -> None:
         pyproject = (self.repo / "pyproject.toml").read_text()
         self.assertIn(', "httpx>=0.28"', pyproject)
@@ -440,6 +466,33 @@ class StagedPython(Repo):
         result = self.check()
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("uv.lock", result.stderr)  # uv's own message
+
+
+
+@unittest.skipUnless((ROOT / "package.json").is_file() and (ROOT / "node_modules").is_dir()
+                     and (ROOT / ".astro").is_dir(), "needs an astro project with node_modules and generated types")
+class StagedNode(Repo):
+    """With the node project kept, typed lint rules judge the staged code, with astro's generated types."""
+
+    left_out = LEFT_OUT - {"package.json", "package-lock.json"}
+
+    def setUp(self) -> None:
+        super().setUp()
+        (self.repo / "node_modules").symlink_to(ROOT / "node_modules")
+        shutil.copytree(ROOT / ".astro", self.repo / ".astro")
+        with (self.repo / ".git" / "info" / "exclude").open("a") as exclude:
+            exclude.write("node_modules\n")
+
+    def test_typed_lint_rules_judge_the_staged_code(self) -> None:
+        floating = "import { getCollection } from 'astro:content'\n\nexport function probe(): void {\n  getCollection('blog')\n}\n"
+        awaited = floating.replace("  getCollection('blog')", "  void getCollection('blog')")
+        self.write("src/staged-probe.ts", floating)
+        git(self.repo, "add", "src/staged-probe.ts")
+        self.write("src/staged-probe.ts", awaited)
+        self.assertFails(self.check(), "no-floating-promises")
+        git(self.repo, "add", "src/staged-probe.ts")
+        self.write("src/staged-probe.ts", floating)
+        self.assertPasses(self.check())
 
 
 if __name__ == "__main__":

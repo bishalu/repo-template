@@ -66,8 +66,16 @@ leaks() {
   git show "$ref:.gitleaks.toml" > "$cfg/gitleaks.toml" 2>/dev/null || printf '[extend]\nuseDefault = true\n' > "$cfg/gitleaks.toml"
   git show "$ref:.gitleaksignore" > "$cfg/.gitleaksignore" 2>/dev/null || : > "$cfg/.gitleaksignore"
   # An [extend] path would load a file the commit need not hold (an ignored local file, or one outside the repo).
-  python3 -I -c 'import sys, tomllib; sys.exit("path" in tomllib.load(open(sys.argv[1], "rb")).get("extend", {}))' \
-    "$cfg/gitleaks.toml" 2>/dev/null \
+  # gitleaks reads keys case-insensitively, and a dotted key is a table: compare flattened, lowercased keys.
+  python3 -I -c '
+import sys, tomllib
+def keys(table, prefix=""):
+    for key, value in table.items():
+        key = (prefix + "." + key if prefix else key).lower()
+        yield key
+        if isinstance(value, dict):
+            yield from keys(value, key)
+sys.exit("extend.path" in set(keys(tomllib.load(open(sys.argv[1], "rb")))))' "$cfg/gitleaks.toml" 2>/dev/null \
     || fail "The committed .gitleaks.toml is not valid TOML or extends a file by path: inline that file's rules." "hooks"
   out="$(gitleaks_scan "$cfg" "--diff-merges=remerge $commits")" || rc=$?
   if [ -n "$(git rev-list --min-parents=3 "${range[@]}")" ]; then
@@ -100,6 +108,11 @@ if [ "${1:-}" = "--pre-push" ]; then
   # commit ("all files"); HEAD only for a run by hand.
   PUSHED="$(git rev-parse --verify "${PRE_COMMIT_TO_REF:-${PRE_COMMIT_LOCAL_BRANCH:-HEAD}}^{commit}")"
   step "pushed commits: baselines, suppressions, lint config"
+  # lintel runs from the .lint-config checkout, so it must be exactly the commit the pushed tree pins, and unedited.
+  if pin="$(git rev-parse -q --verify "$PUSHED:.lint-config")"; then
+    { [ "$(git -C .lint-config rev-parse HEAD 2>/dev/null)" = "$pin" ] && git -C .lint-config diff --quiet HEAD --; } \
+      || fail "The .lint-config checkout differs from the pushed pin (another commit, or uncommitted lintel edits). Run: git submodule update." "upgrading-lintel"
+  fi
   python3 -I "$L/baseline_guard.py" --pre-push
   step "secrets in the pushed commits (gitleaks)"
   leaks "$PUSHED" "$PUSHED --not --remotes" \
@@ -108,12 +121,12 @@ if [ "${1:-}" = "--pre-push" ]; then
     echo "Pushing a ref other than HEAD: the commits were re-checked above; run ./scripts/check on that branch."
     exit 0
   fi
-  { git diff --quiet HEAD -- && [ -z "$(git ls-files --others --exclude-standard)" ]; } \
+  { git diff --quiet --ignore-submodules=untracked HEAD -- && [ -z "$(git ls-files --others --exclude-standard)" ]; } \
     || fail "Uncommitted changes or untracked files: commit, stash or ignore them so the check sees exactly what you push." "hooks"
 else
   # The index as a commit: git commit's own index when the hook runs (git sets GIT_INDEX_FILE for it), else .git/index.
   # Run by hand, the check judges only what is staged, so it refuses work that is not.
-  if [ -z "${GIT_INDEX_FILE:-}" ] && { ! git diff --quiet -- || [ -n "$(git ls-files --others --exclude-standard)" ]; }; then
+  if [ -z "${GIT_INDEX_FILE:-}" ] && { ! git diff --quiet --ignore-submodules=untracked -- || [ -n "$(git ls-files --others --exclude-standard)" ]; }; then
     fail "Unstaged or untracked changes: stage what you will commit (git add <paths>) and stash or ignore the rest, so the check sees what you will commit." "hooks"
   fi
   # lintel runs from the .lint-config checkout, so it must be exactly the commit the index pins.
@@ -146,9 +159,9 @@ fi
 
 # uv: the worktree gets its own .venv from the staged uv.lock (uv links it from its cache), so the tests import the
 # staged src. Linking this checkout's .venv would import the working tree's src through its editable install.
-UV=(uv run)
+UV=(uv run --locked)  # never relock: a pyproject.toml that uv.lock does not match fails
 if [ "$PWD" != "$ROOT" ] && [ -f pyproject.toml ]; then
-  step "Python environment for the staged tree (uv sync --frozen)"
+  step "Python environment for the staged tree (uv sync --locked)"
   uv sync --locked -q  # --locked: a staged pyproject.toml that the staged uv.lock does not match fails, as at push
   UV=(uv run --frozen)
 fi
