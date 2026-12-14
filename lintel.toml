@@ -1,0 +1,84 @@
+# What lintel's shared gate runs in this repo beyond its own checks (gitleaks, Ruff on changed Python files, shell
+# coverage, the doc check, the owner checks): lintel python/README.md#linteltoml at the pinned tag.
+# Owner-gated, like scripts/check: a change needs LINTEL_OWNER=1.
+# Each stack's steps run only when its manifest exists (when_exists), so a single-stack repo deletes the other stack's
+# files (README.md#use) and may delete its steps below too.
+[gate]
+docs = "AGENTS.md#when-a-check-blocks-you"
+commit_tree = "worktree"   # the steps run on the whole staged tree, in a temporary worktree
+link = ["node_modules"]    # not .venv: the Python steps build their own from the judged uv.lock (below)
+
+[[gate.step]]
+name = "ast-grep (lintel Python and shell rules; baseline: inline ignore comments)"
+run = ["uvx", "-q", "--from", "ast-grep-cli==0.51.3", "ast-grep", "scan", "--error=unused-suppression", ".", ".claude"]
+
+# JS / TS
+[[gate.step]]
+name = "eslint (lintel + tools/lint; baseline: eslint-suppressions.json)"
+run = ["npm", "run", "-s", "lint"]
+when_exists = "package.json"
+
+[[gate.step]]
+name = "types (tsc)"
+run = ["npm", "run", "-s", "typecheck"]
+when_exists = "package.json"
+
+[[gate.step]]
+name = "boundaries (dependency-cruiser)"
+run = ["npm", "run", "-s", "boundaries"]
+when_exists = "package.json"
+
+[[gate.step]]
+name = "dead code (knip)"
+run = ["npm", "run", "-s", "deadcode"]
+when_exists = "package.json"
+
+[[gate.step]]
+name = "tests (vitest)"
+run = ["npm", "run", "-s", "test:web"]
+when_exists = "package.json"
+
+[[gate.step]]
+name = "repo lint-rule tests (tools/lint)"
+run = ["bash", "-c", "! compgen -G 'tools/lint/*/rule.test.js' >/dev/null || node --test tools/lint/*/rule.test.js"]
+when_exists = "package.json"
+
+# Python. The temporary tree gets its own .venv from the judged uv.lock (uv links it from its cache), so the tests
+# import the judged src: linking this checkout's .venv would import the working tree's src through its editable
+# install. --locked: a pyproject.toml that the judged uv.lock does not match fails, and the lock is never rewritten.
+[[gate.step]]
+name = "Python environment for the judged tree (uv sync --locked)"
+run = ["uv", "sync", "--locked", "-q"]
+when_exists = "pyproject.toml"
+
+[[gate.step]]
+name = "ruff (lintel base; baseline: noqa + RUF100)"
+run = ["uv", "run", "--frozen", "ruff", "check", "."]
+when_exists = "pyproject.toml"
+
+[[gate.step]]
+name = "types (pyright strict)"
+run = ["uv", "run", "--frozen", "pyright"]
+when_exists = "pyproject.toml"
+
+[[gate.step]]
+name = "boundaries (import-linter)"
+run = ["uv", "run", "--frozen", "lint-imports"]
+when_exists = "pyproject.toml"
+
+[[gate.step]]
+name = "dead code (vulture)"
+run = ["uv", "run", "--frozen", "vulture", "src", "tests", "--min-confidence", "80"]
+when_exists = "pyproject.toml"
+
+[[gate.step]]
+name = "tests (pytest)"
+run = ["uv", "run", "--frozen", "pytest", "-q"]
+when_exists = "pyproject.toml"
+
+# The gate's own end-to-end tests (real commits and pushes in throwaway clones).
+[[gate.step]]
+name = "gate tests (scripts/check_test.py)"
+run = ["python3", "-I", "scripts/check_test.py"]
+tiers = ["push"]
+when_exists = "scripts/check_test.py"

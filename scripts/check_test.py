@@ -1,13 +1,12 @@
-"""End-to-end tests for the gate: real commits and pushes through the installed hooks.
+"""End-to-end tests for the gate (lintel's, configured by lintel.toml): real commits and pushes through the hooks.
 
     python3 -I scripts/check_test.py
 
 Each test clones a throwaway repo built from this tree's tracked files, minus the stack manifests (so only the
 stack-independent checks run) and this test. lintel is a real submodule at the pin this checkout's index holds, and
-the clone pushes to its own bare remote. The hooks are the ones this repo's install method writes: lintel's, from
-`./scripts/check --install`, once scripts/check is lintel's stub, else the pre-commit framework's
-(`uvx pre-commit install`), which hands the push hook only the first pushed ref. A test whose result the move to
-lintel v0.3.0's shared gate flips says so, naming its row in Appendix A of the lintel v0.3.0 plan.
+the clone pushes to its own bare remote, with the hooks `./scripts/check --install` writes. A test whose result the
+move from the pre-commit framework gate to lintel v0.3.0's flipped says so, naming its row in Appendix A of the lintel
+v0.3.0 plan.
 """
 
 from __future__ import annotations
@@ -30,7 +29,6 @@ ALLOW = "[extend]\nuseDefault = true\n[allowlist]\npaths = ['settings[.]env']\n"
 CLEAN = '"""A probe for the gate tests."""\n\nVALUE = 1\n'
 LEFT_OUT = {"package.json", "package-lock.json", "pyproject.toml", "uv.lock", "scripts/check_test.py"}
 HOOKS = ("pre-commit", "pre-push")
-STUB_HEAD = "#!/usr/bin/env bash\n# lintel gate stub"
 
 
 def run(cwd: Path, *args: str, **env: str) -> subprocess.CompletedProcess[str]:
@@ -87,11 +85,7 @@ class Repo(unittest.TestCase):
         git(base, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "gate files")
         cls.origin = cls.tmp / "origin.git"
         git(cls.tmp, "clone", "-q", "--bare", str(base), str(cls.origin))
-        seed = cls.clone(cls.tmp / "seed", cls.origin)
-        if (seed / "scripts" / "check").read_text().startswith(STUB_HEAD):
-            cls.hooks = cls.install(seed, "./scripts/check", "--install")
-        else:
-            cls.hooks = cls.framework_hooks()
+        cls.hooks = cls.install(cls.clone(cls.tmp / "seed", cls.origin), "./scripts/check", "--install")
 
     @classmethod
     def tearDownClass(cls) -> None:
@@ -121,7 +115,7 @@ class Repo(unittest.TestCase):
 
     @classmethod
     def framework_hooks(cls) -> dict[str, str]:
-        """What `uvx pre-commit install` writes: the hooks of a clone still on the pre-commit framework."""
+        """What `uvx pre-commit install` writes: the hooks of a clone not yet switched to lintel's."""
         if not FRAMEWORK:
             FRAMEWORK.update(cls.install(cls.clone(cls.tmp / "framework", cls.origin), "uvx", "-q", "pre-commit", "install"))
         return FRAMEWORK
@@ -251,12 +245,13 @@ class Gate(Repo):
         self.assertFails(result, "gitleaks found a secret in a pushed commit", "settings.env")
         self.assertNoSecret(result)
 
-    def test_a_run_by_hand_needs_the_work_staged(self) -> None:
-        """Flips (row 20): lintel's gate judges the staged snapshot by hand too, so it no longer refuses unstaged work."""
-        self.write("app.py", CLEAN)
-        self.assertFails(self.check(), "Unstaged or untracked changes")
-        git(self.repo, "add", "app.py")
+    def test_a_run_by_hand_judges_the_staged_snapshot(self) -> None:
+        """Flipped (row 20): the old gate refused unstaged or untracked work when run by hand; lintel's judges only
+        the staged snapshot, as the hook does."""
+        self.write("app.py", f"import os  {NOQA}\n")
         self.assertPasses(self.check())
+        git(self.repo, "add", "app.py")
+        self.assertFails(self.check(), "app.py", "lacks `reason=")
 
     def test_a_secret_added_in_a_merge_commit_fails_the_push(self) -> None:
         git(self.repo, "checkout", "-q", "-b", "side")
@@ -411,13 +406,13 @@ class Gate(Repo):
         self.assertEqual(result.returncode, 0, output(result))
 
     def test_a_secret_in_the_first_commit_of_a_branch_fails(self) -> None:
-        """Flips at commit (row 20): lintel's commit tier has nothing to compare an unborn branch's first commit
-        against and passes it; the push still refuses it."""
+        """Flipped at commit (row 20): lintel's commit tier has nothing to compare an unborn branch's first commit
+        against and passes it, where the old gate scanned it; the push still refuses it."""
         git(self.repo, "config", "log.showRoot", "false")
         git(self.repo, "checkout", "-q", "--orphan", "fresh")
         self.stage_secret()
-        self.assertFails(self.commit(), "gitleaks found a secret in the staged changes", "settings.env")
-        self.commit_unchecked()  # a new root commit adds the lint config, so only the owner may push it
+        result = self.commit()  # a new root commit adds the lint config, so only the owner may push it
+        self.assertEqual(result.returncode, 0, output(result))
         self.assertFails(self.push("fresh", LINTEL_OWNER="1"), "gitleaks found a secret in a pushed commit", "settings.env")
 
     def test_a_push_run_by_hand_checks_head(self) -> None:
@@ -427,15 +422,13 @@ class Gate(Repo):
         self.assertFails(self.check("--pre-push"), "gitleaks found a secret in a pushed commit")
 
     def test_a_push_of_another_branch_gets_the_full_checks(self) -> None:
-        """Flips (row 20): this gate re-ran only the owner and secret checks on a ref other than HEAD; lintel's runs
-        every check on each pushed ref, so the dead link fails it."""
+        """Flipped (row 20): the old gate re-ran only the owner and secret checks on a ref other than HEAD; lintel's
+        runs every check on each pushed ref, so the dead link fails it."""
         git(self.repo, "checkout", "-q", "-b", "other")
         self.stage("AGENTS.md", (self.repo / "AGENTS.md").read_text() + "\n[gone](docs/no-such-file.md)\n")
         self.commit_unchecked()
         git(self.repo, "checkout", "-q", "main")
-        result = self.push("other")
-        self.assertEqual(result.returncode, 0, output(result))
-        self.assertNotIn("no-such-file.md", output(result))
+        self.assertFails(self.push("other"), "no-such-file.md")
 
     def test_two_clean_branches_push_at_once(self) -> None:
         for branch in ("one", "two"):
@@ -448,7 +441,7 @@ class Gate(Repo):
                          git(self.repo, "rev-parse", "two"))
 
     def test_each_ref_of_a_push_is_checked(self) -> None:
-        """Flips (row 20): the pre-commit framework hands this gate the first pushed ref only, so a secret on the
+        """Flipped (row 20): the pre-commit framework handed the old gate the first pushed ref only, so a secret on the
         second went unchecked; lintel's pre-push hook checks every pushed ref."""
         for branch in ("one", "two"):
             git(self.repo, "checkout", "-q", "-b", branch, "main")
@@ -457,7 +450,7 @@ class Gate(Repo):
                 self.stage_secret()
             self.commit_unchecked(branch)
         result = self.push("one", "two")
-        self.assertEqual(result.returncode, 0, output(result))
+        self.assertFails(result, "gitleaks found a secret in a pushed commit", "settings.env")
         self.assertNoSecret(result)
 
     def test_a_secret_already_on_the_remote_does_not_fail_a_merge_of_it(self) -> None:
@@ -481,20 +474,22 @@ class Gate(Repo):
         self.assertPasses(self.commit(LINTEL_OWNER="1"))
 
     def test_a_tracked_gitleaks_config_needs_the_owner(self) -> None:
-        """Flips (row 6, KTD6): .gitleaks.toml and .gitleaksignore become owner paths in lintel's gate."""
+        """Flipped (row 6, KTD6): .gitleaks.toml and .gitleaksignore are owner paths in lintel's gate."""
         self.stage(".gitleaks.toml", ALLOW)
-        self.assertPasses(self.commit())
+        self.assertFails(self.commit(), "the owner (LINTEL_OWNER=1)", ".gitleaks.toml")
+        self.assertPasses(self.commit(LINTEL_OWNER="1"))
 
-    def test_an_inline_gitleaks_allow_is_honored(self) -> None:
-        """Flips (row 5): lintel's gate ignores `gitleaks:allow` unless lintel.toml sets gitleaks_inline_allow."""
+    def test_an_inline_gitleaks_allow_is_ignored(self) -> None:
+        """Flipped (row 5): lintel's gate ignores `gitleaks:allow` unless lintel.toml sets gitleaks_inline_allow,
+        which this repo does not; the old gate honored it."""
         self.stage("settings.env", f"AWS_ACCESS_KEY_ID={FAKE_KEY}  # gitleaks" + ":allow\n")
-        self.assertPasses(self.commit())
+        self.assertFails(self.commit(), "gitleaks found a secret in the staged changes", "settings.env")
 
-    def test_lintel_toml_is_open(self) -> None:
-        """Flips (row 6, KTD6): lintel.toml configures lintel's gate, so lintel's baseline_guard owner-gates it."""
-        path = self.repo / "lintel.toml"
-        self.stage("lintel.toml", (path.read_text() if path.exists() else "[gate]\n") + "# a note\n")
-        self.assertPasses(self.commit())
+    def test_lintel_toml_needs_the_owner(self) -> None:
+        """Flipped (row 6, KTD6): lintel.toml configures lintel's gate, so lintel's baseline_guard owner-gates it."""
+        self.stage("lintel.toml", (self.repo / "lintel.toml").read_text() + "# a note\n")
+        self.assertFails(self.commit(), "lintel.toml", "LINTEL_OWNER=1")
+        self.assertPasses(self.commit(LINTEL_OWNER="1"))
 
     def test_a_push_with_uncommitted_changes_passes(self) -> None:
         """The pre-commit framework stashes unstaged changes before its push hook runs, so this gate's refusal never
@@ -504,13 +499,13 @@ class Gate(Repo):
         self.commit_unchecked()
         self.assertPasses(self.push())
 
-    def test_a_push_with_untracked_files_is_refused(self) -> None:
-        """Flips (row 20): the framework stashes no untracked file, so this gate refused it; lintel's push tier
+    def test_a_push_with_untracked_files_passes(self) -> None:
+        """Flipped (row 20): the framework stashed no untracked file, so the old gate refused it; lintel's push tier
         checks each pushed commit in a temporary tree, so the working tree no longer matters."""
-        self.write("notes.py", "x = 1\n")
+        self.write("notes.py", f"import os  {NOQA}\n")
         self.stage("app.py", CLEAN)
         self.commit_unchecked()
-        self.assertFails(self.push(), "Uncommitted changes")
+        self.assertPasses(self.push())
 
     def fake_gitleaks(self, version: str, status: int = 0, say: str = "12:00PM ERR [git] fatal: bad revision") -> dict[str, str]:
         """A gitleaks on PATH that reports `version`, and scans by printing `say` (by default the error gitleaks prints
@@ -541,14 +536,21 @@ class Gate(Repo):
         self.write("app.py", CLEAN)
         self.assertPasses(self.commit("a named path", "app.py"))
 
-    def test_a_linked_worktree_without_its_own_lintel_is_refused(self) -> None:
-        """Flips (row 20, row 4): lintel's stub falls back to the main worktree's lintel when that is a clean
-        checkout of the same pin."""
+    def test_a_linked_worktree_without_its_own_lintel_uses_the_main_worktrees(self) -> None:
+        """Flipped (row 20, row 4): the old gate refused a linked worktree without its own lintel; lintel's stub
+        falls back to the main worktree's when that is a clean checkout of the same pin, and refuses it otherwise."""
         git(self.repo, "worktree", "add", "-q", "-b", "feature", str(self.repo.parent / "wt"))
         wt = self.repo.parent / "wt"
         (wt / "app.py").write_text(CLEAN)
         git(wt, "add", "app.py")
-        self.assertFails(run(wt, "git", "commit", "-q", "-m", "in a linked worktree"), "git submodule update")
+        self.assertPasses(run(wt, "git", "commit", "-q", "-m", "in a linked worktree"))
+        self.assertPasses(run(wt, "git", "push", "-q", "origin", "feature"))
+        rule = next(path for path in git(self.repo / ".lint-config", "ls-files").splitlines() if path.endswith(".md"))
+        with (self.repo / ".lint-config" / rule).open("a") as edited:
+            edited.write("\nweakened\n")
+        (wt / "app.py").write_text(CLEAN + "OTHER = 2\n")
+        git(wt, "add", "app.py")
+        self.assertFails(run(wt, "git", "commit", "-q", "-m", "on a dirty main lintel"), "git submodule update")
 
     def test_a_linked_worktree_with_its_own_lintel_commits_and_pushes(self) -> None:
         git(self.repo, "worktree", "add", "-q", "-b", "feature", str(self.repo.parent / "wt"))
@@ -568,13 +570,15 @@ class Gate(Repo):
         self.assertFails(self.commit(LINTEL_OWNER="1"), "guard_bash")
 
     def test_a_clone_still_on_the_pre_commit_framework_runs_the_gate_through_it(self) -> None:
-        """Flips (row 3, KTD7): lintel's gate requires its own hook bodies, so a framework hook runs the gate, which
-        refuses and names ./scripts/check --install."""
+        """Flipped (row 3, KTD7): lintel's gate requires its own hook bodies, so a framework hook runs the gate, which
+        refuses and names ./scripts/check --install; --install refuses the framework's hooks and names
+        `pre-commit uninstall` (the owner's step). The old gate passed through the framework."""
         self.put_hooks(self.framework_hooks())
         self.stage("app.py", CLEAN)
         result = self.commit()
-        self.assertPasses(result)
+        self.assertFails(result, "./scripts/check --install")
         self.assertIn("scripts/check", output(result))
+        self.assertFails(self.check("--install"), "pre-commit uninstall")
 
 
 @unittest.skipUnless((ROOT / "pyproject.toml").is_file() and shutil.which("uv"), "needs this repo's Python project")
@@ -678,9 +682,10 @@ class Guard(unittest.TestCase):
         self.assertFalse(self.denied("git status", LINTEL_OWNER="1"))
 
     def test_an_env_split_string_is_read(self) -> None:
-        """Flips (lintel v0.3.0's guard; row 9 in the agent-skill-stack migration): env -S runs a string the guard
-        could not read, so the guard denies it."""
-        self.assertFalse(self.denied("env -S 'git commit -n -m wip'"))
+        """Flipped (lintel v0.3.0's guard; row 9 in the agent-skill-stack migration): env -S runs a string the old
+        guard could not read and let through; lintel's guard reads it, and denies one that expands a variable."""
+        self.assertTrue(self.denied("env -S 'git commit -n -m wip'"))
+        self.assertTrue(self.denied("env -S '${CMD} --no-veri' true"))
 
 
 if __name__ == "__main__":
