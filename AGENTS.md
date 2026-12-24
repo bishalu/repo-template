@@ -15,8 +15,8 @@ Map of this repo. Rules live in checks, not here: if `./scripts/check` passes, t
 ## Where things live
 - Layers and import boundaries: [docs/architecture.md](docs/architecture.md)
 - Lint rules, baselines, hooks, upgrading lintel: [docs/rules/README.md](docs/rules/README.md)
-- The gate: lintel's ([how it works](https://github.com/bishalu/lintel/blob/v0.3.0/python/README.md#the-gate),
-  [hooks](https://github.com/bishalu/lintel/blob/v0.3.0/python/README.md#hooks)); what it runs here: `lintel.toml`
+- The gate: lintel's ([how it works](https://github.com/bishalu/lintel/blob/v0.3.1/python/README.md#the-gate),
+  [hooks](https://github.com/bishalu/lintel/blob/v0.3.1/python/README.md#hooks)); what it runs here: `lintel.toml`
 - Repo-specific lint rules: [tools/lint/](tools/lint/README.md)
 - Settings (the only env reader): `src/repo_template/settings.py`, `web/src/config/settings.ts`
 - Logger: `logging.getLogger(__name__)`, `createLogger` in `web/src/lib/log.ts`
@@ -27,7 +27,7 @@ lint-config, gate (`lintel.toml`, `.gitleaks.toml`) and hook changes need the ow
 `LINTEL_OWNER=1`; agents never set it or skip hooks. If a rule is wrong, say so, so it gets fixed in lintel.
 If the guard says this session inherited `LINTEL_OWNER`, stop: the owner restarts Claude from a shell without it.
 How merges and owner approval are judged, and the threat model (the gate stops accidental and drive-by changes,
-not deliberate local subversion): [lintel's Owner approval](https://github.com/bishalu/lintel/blob/v0.3.0/python/README.md#owner-approval).
+not deliberate local subversion): [lintel's Owner approval](https://github.com/bishalu/lintel/blob/v0.3.1/python/README.md#owner-approval).
 
 ## When the owner corrects you
 A mistake that happened twice becomes a check, not a sentence here: run [`/correct`](.claude/skills/correct/SKILL.md).
