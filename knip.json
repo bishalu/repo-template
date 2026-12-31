@@ -1,5 +1,5 @@
 {
-  "$schema": "https://unpkg.com/knip@5/schema.json",
+  "$schema": "https://unpkg.com/knip@6/schema.json",
   "entry": [
     "tools/lint/index.js"
   ],
@@ -7,7 +7,9 @@
     "web/src/**/*.ts",
     "tools/**/*.js"
   ],
-  "ignoreDependencies": [
-    "lintel"
-  ]
+  "vitest": {
+    "entry": [
+      "web/**/*.test.ts"
+    ]
+  }
 }

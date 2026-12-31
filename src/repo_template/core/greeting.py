@@ -1,4 +1,4 @@
-"""core: pure logic. No I/O, no settings, no imports from adapters or app (enforced by import-linter)."""
+"""core: pure logic. It imports no I/O, settings or outer layers (docs/architecture.md)."""
 
 from pydantic import BaseModel, Field
 

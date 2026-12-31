@@ -4,9 +4,9 @@ module.exports = {
     {
       name: 'core-is-pure',
       severity: 'error',
-      comment: 'core/ must stay pure: move I/O into adapters/ and pass data in as arguments. See docs/architecture.md#layers',
-      from: { path: '^web/src/core' },
-      to: { path: '^web/src/(adapters|app|config)|^(node:)?(fs|http|https|net|child_process)(/|$)' },
+      comment: 'core/ may import only itself and zod: move I/O into adapters/ and pass data in as arguments. See docs/architecture.md#layers',
+      from: { path: '^web/src/core/', pathNot: '[.]test[.]ts$' },
+      to: { pathNot: '^web/src/core/|(^|/)node_modules/zod/' },
     },
     {
       name: 'adapters-do-not-import-app',

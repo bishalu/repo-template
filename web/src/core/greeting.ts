@@ -1,4 +1,4 @@
-/** core/: pure logic. No I/O, no env, no imports from adapters/ or app/ (enforced by dependency-cruiser). */
+/** core/: pure logic. It imports no I/O, settings or outer layers (docs/architecture.md). */
 export interface Profile {
   name: string;
   visits: number;
