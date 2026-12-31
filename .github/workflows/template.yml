@@ -1,0 +1,32 @@
+# Tests the template itself: the README's steps, for each choice of language. The setup script deletes this file.
+name: Template
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  start-a-project:
+    name: ${{ matrix.test }} (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        test: [test_both_languages, test_python_only, test_typescript_only, test_a_name_or_state_it_cannot_use_changes_nothing]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - env:
+          TEST: ${{ matrix.test }}
+        run: python3 .github/template/acceptance_test.py "Template.$TEST"
