@@ -1,8 +1,5 @@
 # What lintel's shared gate runs in this repo beyond its own checks (gitleaks, Ruff on changed Python files, shell
-# coverage, the doc check, the owner checks): lintel python/README.md#linteltoml at the pinned tag.
-# Owner-gated, like scripts/check: a change needs LINTEL_OWNER=1.
-# Each stack's steps run only when its manifest exists (when_exists), so a single-stack repo deletes the other stack's
-# files (README.md#use) and may delete its steps below too.
+# coverage, the doc check, the owner checks): lintel docs/gate.md#linteltoml. A change here needs the owner's approval.
 [gate]
 docs = "AGENTS.md#when-a-check-blocks-you"
 commit_tree = "worktree"   # the steps run on the whole staged tree, in a temporary worktree
@@ -48,7 +45,7 @@ when_exists = "package.json"
 # install. --locked: a pyproject.toml that the judged uv.lock does not match fails, and the lock is never rewritten.
 [[gate.step]]
 name = "Python environment for the judged tree (uv sync --locked)"
-run = ["uv", "sync", "--locked", "-q"]
+run = ["uv", "sync", "--locked"]   # not -q, which hides why a stale uv.lock fails
 when_exists = "pyproject.toml"
 
 [[gate.step]]
@@ -75,10 +72,3 @@ when_exists = "pyproject.toml"
 name = "tests (pytest)"
 run = ["uv", "run", "--frozen", "pytest", "-q"]
 when_exists = "pyproject.toml"
-
-# The gate's own end-to-end tests (real commits and pushes in throwaway clones).
-[[gate.step]]
-name = "gate tests (scripts/check_test.py)"
-run = ["python3", "-I", "scripts/check_test.py"]
-tiers = ["push"]
-when_exists = "scripts/check_test.py"

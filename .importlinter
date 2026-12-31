@@ -1,5 +1,6 @@
 [importlinter]
 root_package = repo_template
+include_external_packages = True
 
 [importlinter:contract:layers]
 name = Layers: app -> adapters -> core (see docs/architecture.md#layers)
@@ -8,3 +9,36 @@ layers =
     repo_template.app
     repo_template.adapters
     repo_template.core
+
+[importlinter:contract:core-is-pure]
+name = core is pure: do the I/O in adapters and pass values in (see docs/architecture.md#layers)
+type = forbidden
+source_modules =
+    repo_template.core
+forbidden_modules =
+    repo_template.settings
+    httpx
+    asyncio
+    datetime
+    ftplib
+    glob
+    http
+    io
+    logging
+    multiprocessing
+    os
+    pathlib
+    random
+    secrets
+    shutil
+    signal
+    smtplib
+    socket
+    sqlite3
+    ssl
+    subprocess
+    sys
+    tempfile
+    threading
+    time
+    urllib

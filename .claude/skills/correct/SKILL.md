@@ -35,11 +35,10 @@ Last, keep a table in the agent instruction file that pairs each rule with what 
 
 Everything above is upstream `cursor/plugins` `pstack/skills/correct/SKILL.md` at `e5136d8`, unchanged (MIT, see `LICENSE`). Where it assumes a setup this repo lacks, read it this way:
 
-- **"The same command locally and in CI":** there is no hosted CI. The command is `./scripts/check` (lintel's gate), run by the git hooks at both commit and push.
-- **Mistake history:** the owner's corrections in Claude Code session transcripts, `ce-code-review` findings, the Prevention sections of `docs/solutions/*.md`, and reverts and fix commits in `git log`. There are no PR review threads.
-- **Periodic look-back:** Compound Engineering's `ce-retro`. Every new or changed check follows this skill's steps, whichever skill proposed it.
+- **"The same command locally and in CI":** the command is `./scripts/check` (lintel's gate). The git hooks run it at commit and push, and GitHub runs it on each pull request.
+- **Mistake history:** the owner's corrections in Claude Code session transcripts, pull request comments, and reverts and fix commits in `git log`.
 - **"A human's approval":** the owner runs the commit with `LINTEL_OWNER=1` from their own terminal. Agents cannot set it.
 - **Where a check lives:** rules shared across repos live in lintel (`.lint-config`), rules for this repo only in `tools/lint/`. A rule moves to lintel when a second repo needs it.
 - **Before adding a rule to a shared config:** check how the tool merges two blocks that set the same rule. In ESLint flat config a later block replaces the earlier options, so a repo ban can silently drop a lintel ban.
 - **The rule table:** the "Rules" table in `AGENTS.md`.
-- **Lessons no check can carry:** go to `ce-compound` (`docs/solutions/`), not here.
+- **Lessons no check can carry:** go in the doc page about that part of the code, not here.

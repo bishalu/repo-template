@@ -29,5 +29,15 @@ export default [
       'lintel/one-logger': ['error', { loggerFiles: ['web/src/lib/log.ts'] }],
     },
   },
+  {
+    // The import check cannot see globals.
+    name: 'repo/core-is-pure',
+    files: ['web/src/core/**/*.ts'],
+    rules: {
+      'no-restricted-globals': ['error', ...['fetch', 'process'].map((name) => ({
+        name, message: 'core/ is pure: do this in adapters/ or app/ and pass the value in. See docs/architecture.md#layers',
+      }))],
+    },
+  },
   ...repoRules.map(repoOnly),
 ];
